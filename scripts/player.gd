@@ -27,6 +27,9 @@ var _last_facing_dir: String = "right"
 
 func _ready() -> void:
 	add_to_group("player")
+	var cam: Camera2D = get_node_or_null("Camera2D") as Camera2D
+	if cam != null:
+		cam.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 	_setup_collision_bounds()
 	_setup_animated_sprite()
 	_setup_alert_marker()

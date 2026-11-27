@@ -171,6 +171,7 @@ position = Vector2(340, 356)
 script = ExtResource("3_pscript")
 
 [node name="Camera2D" type="Camera2D" parent="YSortWorld/Player" unique_id=1895659290]
+process_callback = 0
 limit_left = 0
 limit_top = 0
 limit_right = 1672

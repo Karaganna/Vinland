@@ -134,6 +134,7 @@ func _setup_player_and_camera() -> void:
 	
 	var camera: Camera2D = player.get_node_or_null("Camera2D") as Camera2D
 	if camera != null:
+		camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 		camera.limit_left = 0
 		camera.limit_top = 0
 		camera.limit_right = int(MAP_WIDTH)

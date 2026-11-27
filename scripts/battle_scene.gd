@@ -702,6 +702,7 @@ func _build_battle_ui() -> void:
 	
 	# Камера арены, центрирующая экран 640x360
 	var cam: Camera2D = Camera2D.new()
+	cam.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 	cam.position = Vector2(320.0, 180.0)
 	add_child(cam)
 	

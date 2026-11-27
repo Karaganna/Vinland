@@ -226,7 +226,10 @@ func _setup_player_and_camera() -> void:
 	if camera == null:
 		camera = Camera2D.new()
 		camera.name = "Camera2D"
+		camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 		player.add_child(camera)
+	else:
+		camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 	
 	var global_bounds: Rect2 = _get_global_map_bounds()
 	camera.limit_left = int(floor(global_bounds.position.x))
