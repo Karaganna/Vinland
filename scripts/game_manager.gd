@@ -8,6 +8,9 @@ signal location_changed(location_id: String)
 signal party_changed()
 
 const DEFAULT_BATTLE_SCENE_PATH: String = "res://scenes/battle_sandbox.tscn"
+const BATTLE_BACKGROUNDS_DIR: String = "res://assets/battle/backgrounds"
+const DEFAULT_BATTLE_BACKGROUND_ID: String = "winter_forest"
+const DEFAULT_BATTLE_BACKGROUND_PATH: String = "res://assets/battle/backgrounds/winter_forest.png"
 
 ## Сохраненная позиция игрока в мире перед битвой или при переходе между локациями
 var saved_player_position: Vector2 = Vector2.ZERO
@@ -23,6 +26,7 @@ var return_scene_path: String = ""
 var return_player_position: Vector2 = Vector2.ZERO
 var has_return_position: bool = false
 var active_encounter_id: String = ""
+var pending_battle_background_id: String = ""
 ## Реестр побежденных одноразовых энкаунтеров {encounter_id: true}
 var defeated_encounters: Dictionary = {}
 
@@ -376,13 +380,48 @@ func get_pending_enemies() -> Array[EnemyData]:
 func is_in_post_battle_grace() -> bool:
 	return Time.get_ticks_msec() < _post_battle_grace_until_msec
 
-## Запуск битвы из оверворлда: сохраняет врага, сцену возврата, позицию и ID триггера
+## Устанавливает текущую локацию мира и уведомляет слушателей
+func set_current_location(location_id: String) -> void:
+	var clean_id: String = location_id.strip_edges().to_lower()
+	if clean_id.is_empty():
+		return
+	if current_location_id == clean_id:
+		return
+	current_location_id = clean_id
+	location_changed.emit(current_location_id)
+
+## Разрешает путь к фону боевой арены (приоритет: явный аргумент -> триггер -> локация -> winter_forest)
+func resolve_battle_background_path(explicit_bg_id: String = "") -> String:
+	var chosen_id: String = explicit_bg_id.strip_edges()
+	if chosen_id.is_empty():
+		chosen_id = pending_battle_background_id.strip_edges()
+	if chosen_id.is_empty():
+		chosen_id = current_location_id.strip_edges()
+	if chosen_id.is_empty():
+		chosen_id = DEFAULT_BATTLE_BACKGROUND_ID
+	
+	var candidates: Array[String] = []
+	if chosen_id.begins_with("res://"):
+		candidates.append(chosen_id)
+	else:
+		var lower_id: String = chosen_id.to_lower()
+		candidates.append("%s/%s.png" % [BATTLE_BACKGROUNDS_DIR, lower_id])
+		candidates.append("%s/%s.jpg" % [BATTLE_BACKGROUNDS_DIR, lower_id])
+	
+	for path: String in candidates:
+		if ResourceLoader.exists(path) or FileAccess.file_exists(ProjectSettings.globalize_path(path)):
+			return path
+	
+	return DEFAULT_BATTLE_BACKGROUND_PATH
+
+## Запуск битвы из оверворлда: сохраняет врага, сцену возврата, позицию, ID триггера и фон арены
 func start_battle(
 	enemy_data: EnemyData,
 	return_scene: String,
 	player_pos: Vector2,
 	encounter_id: String = "",
-	target_battle_scene: String = DEFAULT_BATTLE_SCENE_PATH
+	target_battle_scene: String = DEFAULT_BATTLE_SCENE_PATH,
+	battle_background_id: String = ""
 ) -> void:
 	if is_in_battle:
 		return
@@ -403,6 +442,7 @@ func start_battle(
 	saved_player_position = player_pos
 	has_saved_player_position = true
 	active_encounter_id = encounter_id.strip_edges()
+	pending_battle_background_id = battle_background_id.strip_edges().to_lower()
 	
 	var enemy_copy: EnemyData = enemy_data.clone() if enemy_data != null else BattleSandboxFactory.create_young_dragon()
 	pending_enemy_data = enemy_copy
@@ -442,6 +482,7 @@ func finish_battle(outcome: String, party_snapshot: Array[Dictionary]) -> void:
 	pending_enemies.clear()
 	current_enemy = null
 	active_encounter_id = ""
+	pending_battle_background_id = ""
 	
 	battle_ended.emit(is_victory, is_vow)
 	
@@ -458,6 +499,7 @@ func return_to_overworld(victory: bool, by_vow: bool) -> void:
 	pending_enemies.clear()
 	current_enemy = null
 	active_encounter_id = ""
+	pending_battle_background_id = ""
 	battle_ended.emit(victory, by_vow)
 	
 	call_deferred("_transition_to_overworld")

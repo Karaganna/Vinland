@@ -6,6 +6,8 @@ const MAP_WIDTH: float = 1280.0
 const MAP_HEIGHT: float = 783.0
 const LOCATION_TEXTURE_PATH: String = "res://assets/locations/home.png"
 
+## Идентификатор локации для привязки фона боевой арены
+@export var location_id: String = "home"
 ## Начальная точка появления игрока у камина
 @export var default_spawn_position: Vector2 = Vector2(640.0, 265.0)
 ## Масштаб персонажа под пропорции интерьера дома (спрайты 64x64 -> 128px)
@@ -17,8 +19,17 @@ const LOCATION_TEXTURE_PATH: String = "res://assets/locations/home.png"
 ## Включать ли случайные битвы прямо в этой локации (в доме отключено по умолчанию)
 @export var enable_random_encounters: bool = false
 
+@export_group("Lighting")
+## Тёплый уютный полумрак внутри дома героя (CanvasModulate)
+@export var ambient_tint: Color = Color(0.62, 0.56, 0.54, 1.0):
+	set(value):
+		ambient_tint = value
+		if _ambient_modulate != null:
+			_ambient_modulate.color = ambient_tint
+
 @onready var player: Player = $Player
 var _inventory_overlay: InventoryMenuOverlay = null
+var _ambient_modulate: CanvasModulate = null
 
 ## Прямоугольники коллизий стен и мебели в доме (1280x783)
 const WALL_RECTS: Array[Rect2] = [
@@ -50,9 +61,10 @@ const WALL_RECTS: Array[Rect2] = [
 ]
 
 func _ready() -> void:
-	GameManager.current_location_id = "home"
+	GameManager.set_current_location(location_id)
 	_clean_legacy_nodes()
 	_setup_map_visuals()
+	_setup_house_lighting()
 	_setup_invisible_walls()
 	_setup_player_and_camera()
 	_handle_return_from_battle()
@@ -310,3 +322,125 @@ func _draw() -> void:
 	for rect: Rect2 in WALL_RECTS:
 		draw_rect(rect, debug_color)
 		draw_rect(rect, border_color, false, 1.0)
+
+func _get_room_background_rect() -> Rect2:
+	var sprite: Sprite2D = get_node_or_null("LocationSprite") as Sprite2D
+	if sprite != null:
+		var tex_size: Vector2 = Vector2(MAP_WIDTH, MAP_HEIGHT)
+		if sprite.region_enabled:
+			tex_size = sprite.region_rect.size
+		elif sprite.texture != null:
+			tex_size = sprite.texture.get_size()
+		var local_origin: Vector2 = (-tex_size * 0.5 if sprite.centered else Vector2.ZERO) + sprite.offset
+		var p0: Vector2 = sprite.get_transform() * local_origin
+		var p1: Vector2 = sprite.get_transform() * (local_origin + tex_size)
+		return Rect2(p0.min(p1), (p1 - p0).abs())
+	return Rect2(0.0, 0.0, MAP_WIDTH, MAP_HEIGHT)
+
+func _setup_house_lighting() -> void:
+	_ambient_modulate = get_node_or_null("HouseAmbientModulate") as CanvasModulate
+	if _ambient_modulate == null:
+		_ambient_modulate = CanvasModulate.new()
+		_ambient_modulate.name = "HouseAmbientModulate"
+		add_child(_ambient_modulate)
+	_ambient_modulate.color = ambient_tint
+	
+	var lights_layer: Node2D = get_node_or_null("HouseLights") as Node2D
+	if lights_layer == null:
+		lights_layer = Node2D.new()
+		lights_layer.name = "HouseLights"
+		add_child(lights_layer)
+	
+	var room_rect: Rect2 = _get_room_background_rect()
+	
+	# Камин (сверху по центру) — главный яркий оранжевый свет с живым мерцанием и искрами
+	_add_room_light(
+		lights_layer, room_rect, "FireplaceLight",
+		Vector2(0.5008, 0.2567), Color.html("#ff9330"),
+		1.65, 3.8, 0.24, 0.16, 5.6, 0.3,
+		0.24, true, 10, 16.0
+	)
+	
+	# 2 факела у входа (снизу по бокам от двери)
+	_add_room_light(
+		lights_layer, room_rect, "EntranceTorchLeftLight",
+		Vector2(0.4367, 0.8544), Color.html("#ff8c30"),
+		1.15, 2.0, 0.15, 0.08, 5.0, 1.4,
+		0.21, false, 0, 6.0
+	)
+	_add_room_light(
+		lights_layer, room_rect, "EntranceTorchRightLight",
+		Vector2(0.5602, 0.8531), Color.html("#ff8c30"),
+		1.15, 2.0, 0.15, 0.08, 5.2, 3.1,
+		0.21, false, 0, 6.0
+	)
+	
+	# 4 фонаря — спокойный тёплый свет с минимальным мерцанием
+	_add_room_light(
+		lights_layer, room_rect, "BedsideLanternLight",
+		Vector2(0.2078, 0.2414), Color.html("#ffb448"),
+		1.0, 2.15, 0.05, 0.02, 2.7, 0.9,
+		0.19, false, 0, 6.0
+	)
+	_add_room_light(
+		lights_layer, room_rect, "CenterTableLanternLight",
+		Vector2(0.4711, 0.5019), Color.html("#ffb448"),
+		1.05, 2.35, 0.05, 0.02, 2.9, 2.3,
+		0.19, false, 0, 6.0
+	)
+	_add_room_light(
+		lights_layer, room_rect, "DeskLanternLight",
+		Vector2(0.2477, 0.6935), Color.html("#ffb448"),
+		1.0, 2.15, 0.05, 0.02, 2.6, 4.0,
+		0.19, false, 0, 6.0
+	)
+	_add_room_light(
+		lights_layer, room_rect, "RightWallLanternLight",
+		Vector2(0.9281, 0.5121), Color.html("#ffb448"),
+		1.0, 2.15, 0.05, 0.02, 2.8, 5.5,
+		0.19, false, 0, 6.0
+	)
+	
+	# Свеча на подоконнике (слева от камина) — маленький мягкий огонёк
+	_add_room_light(
+		lights_layer, room_rect, "WindowCandleLight",
+		Vector2(0.3750, 0.1724), Color.html("#ffc45c"),
+		0.68, 1.15, 0.06, 0.03, 4.2, 4.7,
+		0.18, false, 0, 6.0
+	)
+
+func _add_room_light(
+	lights_layer: Node2D,
+	room_rect: Rect2,
+	light_name: String,
+	uv: Vector2,
+	color: Color,
+	energy: float,
+	scale_val: float,
+	energy_amp: float,
+	scale_amp: float,
+	speed: float,
+	phase: float,
+	halo_a: float,
+	embers: bool,
+	ember_cnt: int,
+	ember_rad: float
+) -> void:
+	if lights_layer.get_node_or_null(light_name) != null:
+		return
+	var light: FlickeringLight2D = FlickeringLight2D.new()
+	light.name = light_name
+	light.position = room_rect.position + Vector2(room_rect.size.x * uv.x, room_rect.size.y * uv.y)
+	light.light_color = color
+	light.base_energy = energy
+	light.base_scale = scale_val
+	light.energy_amplitude = energy_amp
+	light.scale_amplitude = scale_amp
+	light.flicker_speed = speed
+	light.phase_offset = phase
+	light.halo_alpha = halo_a
+	light.enable_embers = embers
+	if embers:
+		light.ember_amount = ember_cnt
+		light.ember_emission_radius = ember_rad
+	lights_layer.add_child(light)

@@ -44,9 +44,75 @@ const TEXT_DANGER: Color = Color("#e85d5d")
 const TEXT_RUNE_CYAN: Color = Color("#52d9e8")
 
 const EXTERNAL_UI_ROOT: String = "res://assets/ui/inventory"
+const EXTERNAL_FONTS_ROOT: String = "res://assets/fonts"
 
 static var _texture_cache: Dictionary = {}
 static var _style_cache: Dictionary = {}
+static var _pixel_font_checked: bool = false
+static var _cached_pixel_font: Font = null
+static var _cached_theme: Theme = null
+
+## Загружает пиксельный шрифт из res://assets/fonts/ без сглаживания (если добавлен в проект)
+static func get_pixel_font() -> Font:
+	if _pixel_font_checked:
+		return _cached_pixel_font
+	_pixel_font_checked = true
+	var candidates: Array[String] = [
+		"%s/pixel_font.ttf" % EXTERNAL_FONTS_ROOT,
+		"%s/pixel_font.otf" % EXTERNAL_FONTS_ROOT,
+		"%s/norse_pixel.ttf" % EXTERNAL_FONTS_ROOT,
+		"%s/press_start_2p.ttf" % EXTERNAL_FONTS_ROOT
+	]
+	var chosen_path: String = ""
+	for p: String in candidates:
+		if ResourceLoader.exists(p) or FileAccess.file_exists(ProjectSettings.globalize_path(p)):
+			chosen_path = p
+			break
+	if chosen_path.is_empty():
+		var dir: DirAccess = DirAccess.open(EXTERNAL_FONTS_ROOT)
+		if dir != null:
+			dir.list_dir_begin()
+			var fn: String = dir.get_next()
+			while not fn.is_empty():
+				if not dir.current_is_dir():
+					var fn_lc: String = fn.to_lower()
+					if fn_lc.ends_with(".ttf") or fn_lc.ends_with(".otf"):
+						chosen_path = "%s/%s" % [EXTERNAL_FONTS_ROOT, fn]
+						break
+				fn = dir.get_next()
+			dir.list_dir_end()
+	if chosen_path.is_empty():
+		return null
+	var loaded_font: Font = null
+	if ResourceLoader.exists(chosen_path):
+		loaded_font = load(chosen_path) as Font
+	else:
+		var abs_path: String = ProjectSettings.globalize_path(chosen_path)
+		if FileAccess.file_exists(abs_path):
+			var ff_raw: FontFile = FontFile.new()
+			var err: Error = ff_raw.load_dynamic_font(abs_path)
+			if err == OK:
+				loaded_font = ff_raw
+	if loaded_font is FontFile:
+		var ff_copy: FontFile = (loaded_font as FontFile).duplicate() as FontFile
+		ff_copy.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+		ff_copy.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+		_cached_pixel_font = ff_copy
+	else:
+		_cached_pixel_font = loaded_font
+	return _cached_pixel_font
+
+## Возвращает общую тему инвентаря с пиксельным шрифтом (или null, если шрифт не добавлен)
+static func get_inventory_theme() -> Theme:
+	if _cached_theme != null:
+		return _cached_theme
+	var px_font: Font = get_pixel_font()
+	if px_font == null:
+		return null
+	var th: Theme = Theme.new()
+	th.default_font = px_font
+	_cached_theme = th
+	return th
 
 ## Возвращает цвет шкалы ресурса по типу бака / режима Потока
 static func get_resource_bar_color(res_type: BattleTypes.ResourceType) -> Color:
@@ -65,7 +131,12 @@ static func get_resource_bar_color(res_type: BattleTypes.ResourceType) -> Color:
 # =========================================================================
 
 static func get_panel_wood_iron_style() -> StyleBoxTexture:
-	return _get_or_build_style("panel_wood_iron", _build_panel_wood_iron_tex(), 8, 7, 7, 6, 6)
+	if _style_cache.has("panel_wood_iron"):
+		return _style_cache["panel_wood_iron"] as StyleBoxTexture
+	var ext_panel: Texture2D = _try_load_external_frame_scaled("%s/frames/panel_wood_iron.png" % EXTERNAL_UI_ROOT, 48, 48)
+	if ext_panel != null:
+		return _get_or_build_style("panel_wood_iron", ext_panel, 12, 7, 7, 6, 6)
+	return _get_or_build_style("panel_wood_iron", _build_panel_wood_iron_tex(), 12, 7, 7, 6, 6)
 
 static func get_header_metal_style() -> StyleBoxTexture:
 	return _get_or_build_style("header_metal", _build_header_metal_tex(), 6, 8, 8, 4, 4)
@@ -77,8 +148,12 @@ static func get_slot_style(variant: String = "normal") -> StyleBoxTexture:
 	var key: String = "slot_%s" % variant
 	if _style_cache.has(key):
 		return _style_cache[key] as StyleBoxTexture
+	if variant == "normal" or variant == "hover" or variant == "selected":
+		var ext_slot: Texture2D = _try_load_external_frame_scaled("%s/frames/slot_%s.png" % [EXTERNAL_UI_ROOT, variant], 32, 32)
+		if ext_slot != null:
+			return _get_or_build_style(key, ext_slot, 6, 3, 3, 3, 3)
 	var tex: Texture2D = _build_slot_iron_tex(variant)
-	return _get_or_build_style(key, tex, 5, 3, 3, 3, 3)
+	return _get_or_build_style(key, tex, 6, 3, 3, 3, 3)
 
 static func get_tab_style(is_active: bool, is_hover: bool = false) -> StyleBoxTexture:
 	var variant: String = "active" if is_active else ("hover" if is_hover else "normal")
@@ -135,10 +210,14 @@ static func get_fighter_portrait(member: CombatantData) -> Texture2D:
 	if member != null and member.portrait_texture != null:
 		return member.portrait_texture
 	var cid: String = member.combatant_id.strip_edges() if member != null else "hero"
-	var ext_tex: Texture2D = _try_load_external_png("%s/portraits/%s.png" % [EXTERNAL_UI_ROOT, cid])
+	var ext_tex: Texture2D = _try_load_external_png("%s/portraits/%s.png" % [EXTERNAL_UI_ROOT, cid], 32, 32)
 	if ext_tex != null:
 		return ext_tex
 	var arch_key: String = _resolve_fighter_archetype_key(member)
+	var named_stem: String = _resolve_fighter_png_stem(arch_key)
+	var named_tex: Texture2D = _try_load_external_png("%s/portraits/%s.png" % [EXTERNAL_UI_ROOT, named_stem], 32, 32)
+	if named_tex != null:
+		return named_tex
 	var cache_key: String = "portrait_%s" % arch_key
 	if _texture_cache.has(cache_key):
 		return _texture_cache[cache_key] as Texture2D
@@ -151,10 +230,14 @@ static func get_fighter_fullbody(member: CombatantData) -> Texture2D:
 	if member != null and member.fullbody_texture != null:
 		return member.fullbody_texture
 	var cid: String = member.combatant_id.strip_edges() if member != null else "hero"
-	var ext_tex: Texture2D = _try_load_external_png("%s/fullbody/%s.png" % [EXTERNAL_UI_ROOT, cid])
+	var ext_tex: Texture2D = _try_load_external_png("%s/fullbody/%s.png" % [EXTERNAL_UI_ROOT, cid], 116, 136)
 	if ext_tex != null:
 		return ext_tex
 	var arch_key: String = _resolve_fighter_archetype_key(member)
+	var named_stem: String = _resolve_fighter_png_stem(arch_key)
+	var named_tex: Texture2D = _try_load_external_png("%s/fullbody/%s.png" % [EXTERNAL_UI_ROOT, named_stem], 116, 136)
+	if named_tex != null:
+		return named_tex
 	var cache_key: String = "fullbody_%s" % arch_key
 	if _texture_cache.has(cache_key):
 		return _texture_cache[cache_key] as Texture2D
@@ -162,6 +245,21 @@ static func get_fighter_fullbody(member: CombatantData) -> Texture2D:
 	var tex: ImageTexture = ImageTexture.create_from_image(img)
 	_texture_cache[cache_key] = tex
 	return tex
+
+static func _resolve_fighter_png_stem(arch_key: String) -> String:
+	match arch_key:
+		"holmganger":
+			return "einar"
+		"sniper":
+			return "ingrid"
+		"galdr":
+			return "sigrun"
+		"berserker":
+			return "bjorn"
+		"shieldbearer":
+			return "halfdan"
+		_:
+			return "hero"
 
 static func get_pedestal_shadow_texture() -> Texture2D:
 	var key: String = "pedestal_shadow"
@@ -190,10 +288,15 @@ static func get_item_icon(item: ItemData) -> Texture2D:
 	if item != null and item.icon_texture != null:
 		return item.icon_texture
 	if item != null and not item.item_id.strip_edges().is_empty():
-		var ext_tex: Texture2D = _try_load_external_png("%s/items/%s.png" % [EXTERNAL_UI_ROOT, item.item_id.strip_edges()])
+		var ext_tex: Texture2D = _try_load_external_png("%s/items/%s.png" % [EXTERNAL_UI_ROOT, item.item_id.strip_edges()], 34, 34)
 		if ext_tex != null:
 			return ext_tex
 	var icon_kind: String = _resolve_item_icon_kind(item)
+	var sheet_stem: String = _map_icon_kind_to_sheet_stem(icon_kind, item)
+	if not sheet_stem.is_empty():
+		var sheet_tex: Texture2D = _try_load_external_png("%s/items/%s.png" % [EXTERNAL_UI_ROOT, sheet_stem], 34, 34)
+		if sheet_tex != null:
+			return sheet_tex
 	var cache_key: String = "item_icon_%s" % icon_kind
 	if _texture_cache.has(cache_key):
 		return _texture_cache[cache_key] as Texture2D
@@ -201,6 +304,47 @@ static func get_item_icon(item: ItemData) -> Texture2D:
 	var tex: ImageTexture = ImageTexture.create_from_image(img)
 	_texture_cache[cache_key] = tex
 	return tex
+
+static func _map_icon_kind_to_sheet_stem(icon_kind: String, item: ItemData) -> String:
+	if item != null:
+		var id_lc: String = item.item_id.to_lower()
+		if id_lc.contains("boot") or id_lc.contains("greave"):
+			return "boots"
+		if item is EquipmentItemData and (item as EquipmentItemData).weapon_type == InventoryTypes.WeaponType.CURVED_BLADE:
+			return "curved_blade"
+	match icon_kind:
+		"dragonblood_greatsword":
+			return "dragon_greatsword"
+		"spear", "atgeir":
+			return "spear"
+		"axe_1h", "dane_axe":
+			return "axe"
+		"sword", "holmsverd", "holmsverd_leg", "greatsword":
+			return "sword"
+		"curved_blade", "seax", "twin_blades_set":
+			return "curved_blade"
+		"bow", "longbow_leg", "sling":
+			return "bow"
+		"crossbow":
+			return "crossbow"
+		"flail", "hammer":
+			return "flail"
+		"shield_round":
+			return "shield_round"
+		"shield_heavy":
+			return "shield_heavy"
+		"armor_mail", "armor_heavy":
+			return "armor"
+		"amulet_rune", "relic_charm", "relic_tablet", "relic_staff":
+			return "amulet"
+		"ring_gold":
+			return "ring"
+		"potion_hp", "potion_mana", "herb_clarity":
+			return "potion_green"
+		"ritual_ash", "bag":
+			return "ash_pouch"
+		_:
+			return ""
 
 static func get_empty_slot_icon(slot_id: StringName) -> Texture2D:
 	var kind: String = "hand_left"
@@ -306,6 +450,8 @@ static func _get_or_build_style(
 		return _style_cache[key] as StyleBoxTexture
 	var sb: StyleBoxTexture = StyleBoxTexture.new()
 	sb.texture = tex
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
 	sb.texture_margin_left = float(margin)
 	sb.texture_margin_right = float(margin)
 	sb.texture_margin_top = float(margin)
@@ -320,54 +466,63 @@ static func _get_or_build_style(
 static func _build_panel_wood_iron_tex() -> Texture2D:
 	if _texture_cache.has("tex_panel_wood_iron"):
 		return _texture_cache["tex_panel_wood_iron"] as Texture2D
-	var s: int = 32
+	var s: int = 48
 	var img: Image = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	# Внутренний сланцевый фон
 	_rect(img, 0, 0, s, s, SLATE_PANEL)
 	# Внешний черный контур
 	_border(img, 0, 0, s, s, OUTLINE_DARK)
-	# Резная дубовая рама (толщина 4 px: 1..4)
-	_border(img, 1, 1, s - 2, s - 2, OAK_MID)
-	_border(img, 2, 2, s - 4, s - 4, OAK_DARK)
-	_border(img, 3, 3, s - 6, s - 6, OAK_SHADOW)
-	# Блик на верхней и левой грани дуба
-	_hline(img, 2, s - 3, 1, OAK_HIGHLIGHT)
-	_vline(img, 1, 2, s - 3, OAK_HIGHLIGHT)
-	# Тонкая железная внутренняя окантовка и тень ниши
-	_border(img, 4, 4, s - 8, s - 8, IRON_DARK)
-	_hline(img, 5, s - 6, 5, SLATE_SHADOW)
-	_vline(img, 5, 5, s - 6, SLATE_SHADOW)
+	# Массивная резная дубовая рама (толщина 8 px: 1..8) с продольной фактурой дерева
+	_border(img, 1, 1, s - 2, s - 2, OAK_HIGHLIGHT)
+	_border(img, 2, 2, s - 4, s - 4, OAK_MID)
+	_border(img, 3, 3, s - 6, s - 6, OAK_MID)
+	_border(img, 4, 4, s - 8, s - 8, OAK_DARK)
+	_border(img, 5, 5, s - 10, s - 10, OAK_MID)
+	_border(img, 6, 6, s - 12, s - 12, OAK_DARK)
+	_border(img, 7, 7, s - 14, s - 14, OAK_SHADOW)
+	# Резные насечки на планках дуба
+	for i: int in range(12, s - 12, 4):
+		_px(img, i, 3, OAK_DARK)
+		_px(img, i + 1, 4, OAK_SHADOW)
+		_px(img, i, s - 4, OAK_DARK)
+		_px(img, 3, i, OAK_DARK)
+		_px(img, s - 4, i, OAK_DARK)
+	# Внутренняя кованая железная окантовка и тень ниши
+	_border(img, 8, 8, s - 16, s - 16, IRON_DARK)
+	_hline(img, 9, s - 10, 9, SLATE_SHADOW)
+	_vline(img, 9, 9, s - 10, SLATE_SHADOW)
 	
-	# Кованые металлические уголки L-формы (7x7 px) с заклепками в 4 углах
+	# Массивные кованые уголки L-формы (11x11 px) с 3 заклепками в каждом углу
 	_draw_iron_corner_bracket(img, 0, 0, false, false)
-	_draw_iron_corner_bracket(img, s - 8, 0, true, false)
-	_draw_iron_corner_bracket(img, 0, s - 8, false, true)
-	_draw_iron_corner_bracket(img, s - 8, s - 8, true, true)
+	_draw_iron_corner_bracket(img, s - 11, 0, true, false)
+	_draw_iron_corner_bracket(img, 0, s - 11, false, true)
+	_draw_iron_corner_bracket(img, s - 11, s - 11, true, true)
 	
 	var tex: ImageTexture = ImageTexture.create_from_image(img)
 	_texture_cache["tex_panel_wood_iron"] = tex
 	return tex
 
 static func _draw_iron_corner_bracket(img: Image, ox: int, oy: int, flip_x: bool, flip_y: bool) -> void:
-	for dy: int in range(8):
-		for dx: int in range(8):
-			var lx: int = (7 - dx) if flip_x else dx
-			var ly: int = (7 - dy) if flip_y else dy
-			if lx < 4 or ly < 4:
+	for dy: int in range(11):
+		for dx: int in range(11):
+			var lx: int = (10 - dx) if flip_x else dx
+			var ly: int = (10 - dy) if flip_y else dy
+			if lx < 6 or ly < 6:
 				var col: Color = IRON_DARK
-				if lx == 0 or ly == 0:
+				if lx == 0 or ly == 0 or (lx == 5 and ly >= 5) or (ly == 5 and lx >= 5):
 					col = OUTLINE_DARK
 				elif lx == 1 or ly == 1:
 					col = IRON_HIGHLIGHT if (not flip_y and ly == 1) or (not flip_x and lx == 1) else IRON_MID
-				elif lx == 3 or ly == 3:
-					col = OUTLINE_DARK
+				elif lx == 4 or ly == 4:
+					col = IRON_DARK
 				else:
 					col = IRON_MID
 				img.set_pixel(ox + dx, oy + dy, col)
-	# Яркая клепка в углу уголка
-	var rx: int = ox + (5 if flip_x else 2)
-	var ry: int = oy + (5 if flip_y else 2)
-	img.set_pixel(rx, ry, IRON_HIGHLIGHT)
+	# 3 яркие кованые заклепки в уголке
+	for rv: Vector2i in [Vector2i(2, 2), Vector2i(8, 2), Vector2i(2, 8)]:
+		var rx: int = ox + ((10 - rv.x) if flip_x else rv.x)
+		var ry: int = oy + ((10 - rv.y) if flip_y else rv.y)
+		img.set_pixel(rx, ry, IRON_HIGHLIGHT)
 
 static func _build_header_metal_tex() -> Texture2D:
 	if _texture_cache.has("tex_header_metal"):
@@ -409,41 +564,50 @@ static func _build_slot_iron_tex(variant: String) -> Texture2D:
 	var cache_key: String = "tex_slot_%s" % variant
 	if _texture_cache.has(cache_key):
 		return _texture_cache[cache_key] as Texture2D
-	var s: int = 20
+	var s: int = 24
 	var img: Image = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	
 	var bg: Color = SLATE_NICHE
-	var rim_top: Color = IRON_MID
+	var rim_top: Color = IRON_HIGHLIGHT
+	var rim_mid: Color = IRON_MID
 	var rim_bot: Color = IRON_DARK
 	var rivet: Color = IRON_HIGHLIGHT
 	
 	if variant == "selected":
 		bg = GOLD_NICHE
 		rim_top = GOLD_BRIGHT
-		rim_bot = GOLD_MID
+		rim_mid = GOLD_MID
+		rim_bot = Color("#8f5c18")
 		rivet = GOLD_BRIGHT
 	elif variant == "hover":
 		bg = Color("#182234")
 		rim_top = IRON_HIGHLIGHT
+		rim_mid = IRON_HIGHLIGHT.darkened(0.12)
 		rim_bot = IRON_MID
 		rivet = GOLD_BRIGHT
 	elif variant == "disabled" or variant == "locked":
 		bg = Color("#0b1018")
-		rim_top = Color("#343c47")
-		rim_bot = Color("#252b34")
+		rim_top = Color("#3e4754")
+		rim_mid = Color("#2e3540")
+		rim_bot = Color("#20262e")
 		rivet = Color("#46505e")
 	elif variant == "card":
 		bg = Color("#121926")
-		rim_top = IRON_DARK
-		rim_bot = Color("#2c3440")
+		rim_top = IRON_MID
+		rim_mid = IRON_DARK
+		rim_bot = Color("#242b36")
 		rivet = IRON_MID
 	
 	_rect(img, 0, 0, s, s, bg)
+	# Массивный кованый кант 4 px (0..3)
 	_border(img, 0, 0, s, s, OUTLINE_DARK)
-	_border(img, 1, 1, s - 2, s - 2, rim_bot)
+	_border(img, 1, 1, s - 2, s - 2, rim_mid)
 	_hline(img, 1, s - 2, 1, rim_top)
 	_vline(img, 1, 1, s - 2, rim_top)
-	_border(img, 2, 2, s - 4, s - 4, SLATE_SHADOW if variant != "selected" else GOLD_BG)
+	_hline(img, 1, s - 2, s - 2, rim_bot)
+	_vline(img, s - 2, 1, s - 2, rim_bot)
+	_border(img, 2, 2, s - 4, s - 4, rim_bot)
+	_border(img, 3, 3, s - 6, s - 6, SLATE_SHADOW if variant != "selected" else GOLD_BG)
 	
 	# Угловые заклепки
 	for pt: Vector2i in [Vector2i(2, 2), Vector2i(s - 3, 2), Vector2i(2, s - 3), Vector2i(s - 3, s - 3)]:
@@ -451,7 +615,7 @@ static func _build_slot_iron_tex(variant: String) -> Texture2D:
 	
 	# Для заблокированной второй руки однорукого бойца — аккуратная диагональная железная стяжка
 	if variant == "locked":
-		for i: int in range(4, s - 4):
+		for i: int in range(5, s - 5):
 			img.set_pixel(i, i, Color("#3a4352"))
 			img.set_pixel(s - 1 - i, i, Color("#3a4352"))
 	
@@ -466,12 +630,13 @@ static func _build_tab_tex(variant: String) -> Texture2D:
 	var s: int = 20
 	var img: Image = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	if variant == "active":
-		_rect(img, 0, 0, s, s, GOLD_BG)
-		_rect(img, 2, 3, s - 4, s - 5, Color("#3a2711"))
+		# Плотная теплая золотая заливка с яркой фаской как на эталоне
+		_rect(img, 0, 0, s, s, Color("#c98a2c"))
 		_border(img, 0, 0, s, s, OUTLINE_DARK)
-		_border(img, 1, 1, s - 2, s - 2, GOLD_MID)
-		_hline(img, 1, s - 2, 1, GOLD_BRIGHT)
-		_hline(img, 2, s - 3, 2, GOLD_BRIGHT)
+		_border(img, 1, 1, s - 2, s - 2, GOLD_BRIGHT)
+		_hline(img, 2, s - 3, 2, Color("#ffe08a"))
+		_hline(img, 1, s - 2, s - 2, Color("#8f5c18"))
+		_vline(img, s - 2, 2, s - 2, Color("#9e681d"))
 	elif variant == "hover":
 		_rect(img, 0, 0, s, s, Color("#1c2638"))
 		_border(img, 0, 0, s, s, OUTLINE_DARK)
@@ -1163,15 +1328,74 @@ static func _draw_crest_icon_image(kind: String) -> Image:
 # НИЗКОУРОВНЕВЫЕ РАСТРОВЫЕ УТИЛИТЫ И ПОДДЕРЖКА ВНЕШНИХ PNG
 # =========================================================================
 
-static func _try_load_external_png(res_path: String) -> Texture2D:
-	if _texture_cache.has(res_path):
-		return _texture_cache[res_path] as Texture2D
+static func _load_raw_or_imported_image(res_path: String) -> Image:
 	if ResourceLoader.exists(res_path):
 		var loaded: Texture2D = load(res_path) as Texture2D
 		if loaded != null:
-			_texture_cache[res_path] = loaded
-			return loaded
+			var imported_img: Image = loaded.get_image()
+			if imported_img != null and not imported_img.is_empty():
+				var img_copy: Image = imported_img.duplicate() as Image
+				if img_copy.is_compressed():
+					img_copy.decompress()
+				if img_copy.get_format() != Image.FORMAT_RGBA8:
+					img_copy.convert(Image.FORMAT_RGBA8)
+				return img_copy
+	var abs_path: String = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var raw_img: Image = Image.load_from_file(abs_path)
+		if raw_img != null and not raw_img.is_empty():
+			if raw_img.get_format() != Image.FORMAT_RGBA8:
+				raw_img.convert(Image.FORMAT_RGBA8)
+			return raw_img
 	return null
+
+static func _downscale_rgba_image(img: Image, target_w: int, target_h: int, preserve_aspect: bool) -> Image:
+	var src_w: int = img.get_width()
+	var src_h: int = img.get_height()
+	if src_w <= 0 or src_h <= 0:
+		return img
+	var dst_w: int = target_w
+	var dst_h: int = target_h
+	if preserve_aspect:
+		if src_w <= target_w and src_h <= target_h:
+			return img
+		var scale_f: float = minf(float(target_w) / float(src_w), float(target_h) / float(src_h))
+		dst_w = maxi(1, roundi(float(src_w) * scale_f))
+		dst_h = maxi(1, roundi(float(src_h) * scale_f))
+	else:
+		if src_w == target_w and src_h == target_h:
+			return img
+	img.fix_alpha_edges()
+	while img.get_width() >= dst_w * 2 and img.get_height() >= dst_h * 2:
+		img.shrink_x2()
+	if img.get_width() != dst_w or img.get_height() != dst_h:
+		img.resize(dst_w, dst_h, Image.INTERPOLATE_LANCZOS)
+	return img
+
+static func _try_load_external_frame_scaled(res_path: String, target_w: int, target_h: int) -> Texture2D:
+	var cache_key: String = "%s__frame_%dx%d" % [res_path, target_w, target_h]
+	if _texture_cache.has(cache_key):
+		return _texture_cache[cache_key] as Texture2D
+	var img: Image = _load_raw_or_imported_image(res_path)
+	if img == null:
+		return null
+	if img.get_width() != target_w or img.get_height() != target_h:
+		img.resize(target_w, target_h, Image.INTERPOLATE_NEAREST)
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	_texture_cache[cache_key] = tex
+	return tex
+
+static func _try_load_external_png(res_path: String, max_w: int = 64, max_h: int = 64) -> Texture2D:
+	var cache_key: String = "%s__%dx%d" % [res_path, max_w, max_h]
+	if _texture_cache.has(cache_key):
+		return _texture_cache[cache_key] as Texture2D
+	var img: Image = _load_raw_or_imported_image(res_path)
+	if img == null:
+		return null
+	img = _downscale_rgba_image(img, max_w, max_h, true)
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	_texture_cache[cache_key] = tex
+	return tex
 
 static func _px(img: Image, x: int, y: int, col: Color) -> void:
 	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():

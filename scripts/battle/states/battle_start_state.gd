@@ -31,9 +31,11 @@ func enter() -> void:
 			if overworld_enemies.is_empty():
 				overworld_enemies = BattleSandboxFactory.create_sandbox_enemy_party()
 			_context.is_overworld_battle = true
+			_context.battle_background_path = GameManager.resolve_battle_background_path()
 			_context.setup_parties(overworld_players, overworld_enemies)
 		else:
 			_context.is_overworld_battle = false
+			_context.battle_background_path = BattleUIBuilder.ARENA_BG_PATH
 			var sandbox_players: Array[Combatant] = (
 				GameManager.build_player_party_for_battle()
 				if GameManager != null
@@ -50,6 +52,13 @@ func enter() -> void:
 			_context.setup_parties(fallback_players, _context.enemy_party)
 		if _context.enemy_party.is_empty():
 			_context.setup_parties(_context.player_party, BattleSandboxFactory.create_sandbox_enemy_party())
+	
+	if _context.battle_background_path.is_empty():
+		_context.battle_background_path = (
+			GameManager.resolve_battle_background_path()
+			if _context.is_overworld_battle and GameManager != null
+			else BattleUIBuilder.ARENA_BG_PATH
+		)
 	
 	# Применяем стартовые барьеры Печатей (Альгиз) и Благословений отряда
 	var prog_notes: PackedStringArray = PackedStringArray()
@@ -81,6 +90,7 @@ func enter() -> void:
 	_context.reset_enemy_turn_cursor()
 	
 	if _context.ui != null:
+		_context.ui.set_arena_background(_context.battle_background_path)
 		_context.ui.hide_sub_menu()
 		_context.ui.clear_telegraph_banner()
 		_context.ui.set_action_menu_visible(false)

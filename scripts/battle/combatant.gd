@@ -65,6 +65,7 @@ var pending_telegraph_skill: SkillData = null
 var telegraph_turns_left: int = 0
 
 var source_enemy_data: EnemyData = null
+var source_combatant_data: CombatantData = null
 
 func _init() -> void:
 	resources = ResourcePool.new()
@@ -81,6 +82,7 @@ static func from_combatant_data(
 		return c
 	
 	c.runtime_id = p_runtime_id if not p_runtime_id.is_empty() else data.combatant_id
+	c.source_combatant_data = data
 	c.display_name = data.display_name
 	c.role_title = data.role_title
 	c.is_player_controlled = data.is_player_controlled

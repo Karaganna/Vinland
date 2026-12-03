@@ -9,6 +9,8 @@ signal encounter_started(enemy: EnemyData, resolved_encounter_id: String)
 ## Уникальный ID триггера; если пуст — строится автоматически из пути сцены и имени узла
 @export var encounter_id: String = ""
 @export var battle_scene_path: String = "res://scenes/battle_sandbox.tscn"
+## Необязательный ID фона арены (например, "winter_forest"); если пусто — берётся фон текущей локации
+@export var battle_background_id: String = ""
 @export var disable_after_victory: bool = true
 @export var fallback_to_young_dragon: bool = false
 
@@ -77,7 +79,8 @@ func _on_body_entered(body: Node2D) -> void:
 		return_scene,
 		player_body.global_position,
 		resolved_id if disable_after_victory else "",
-		battle_scene_path
+		battle_scene_path,
+		battle_background_id
 	)
 
 func _resolve_enemy_data() -> EnemyData:

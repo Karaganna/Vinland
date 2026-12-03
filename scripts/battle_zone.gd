@@ -27,6 +27,8 @@ signal encounter_triggered(enemy: EnemyData)
 @export_group("Переход в боевую сцену")
 ## Сцена боевой системы для случайных столкновений
 @export var battle_scene_path: String = "res://scenes/battle_sandbox.tscn"
+## Необязательный ID фона арены (например, "winter_forest"); если пусто — берётся фон текущей локации
+@export var battle_background_id: String = ""
 
 @export_group("Визуализация на карте")
 ## Показывать ли полупрозрачную подсветку боевой зоны на карте
@@ -126,7 +128,7 @@ func _on_alert_finished(enemy: EnemyData, player_pos: Vector2) -> void:
 	var current_scene: Node = get_tree().current_scene
 	var return_scene: String = current_scene.scene_file_path if current_scene != null else ""
 	# Вызываем глобальный менеджер игры для перехода в боевую локацию
-	GameManager.start_battle(enemy, return_scene, player_pos, "", battle_scene_path)
+	GameManager.start_battle(enemy, return_scene, player_pos, "", battle_scene_path, battle_background_id)
 
 func _select_enemy() -> EnemyData:
 	if not possible_enemies.is_empty():

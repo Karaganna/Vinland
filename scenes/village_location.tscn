@@ -66,11 +66,12 @@ color = Color(0.82, 0.85, 0.92, 1)
 
 [node name="MapBackground" type="Sprite2D" parent="GroundLayer"]
 texture_filter = 1
-scale = Vector2(2.3352, 2.2405)
+position = Vector2(0, 0)
+scale = Vector2(0.62857145, 0.6256649)
 texture = ExtResource("tex_01_bg")
 centered = false
 region_enabled = true
-region_rect = Rect2(24, 30, 716, 420)
+region_rect = Rect2(64, 22, 2660, 1504)
 
 [node name="WorldCollisions" type="StaticBody2D" parent="."]
 

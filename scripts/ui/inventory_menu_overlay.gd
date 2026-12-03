@@ -468,11 +468,11 @@ func _rebuild_doll_slots_and_crest(member_data: CombatantData, status: Dictionar
 	_right_slots_col.add_child(_create_doll_equip_slot(loadout, InventoryTypes.SLOT_ACCESSORY_2, "АКС2"))
 	_right_slots_col.add_child(_create_doll_crest_cell(member_data, status))
 
-func _create_doll_equip_slot(loadout: EquipmentLoadout, slot_id: StringName, tag_short: String) -> Button:
+func _create_doll_equip_slot(loadout: EquipmentLoadout, slot_id: StringName, _tag_short: String) -> Button:
 	var btn: Button = Button.new()
 	btn.text = ""
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(40.0, 40.0)
+	btn.custom_minimum_size = Vector2(42.0, 42.0)
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	
 	var two_handed: bool = loadout.is_two_handed_equipped()
@@ -491,10 +491,15 @@ func _create_doll_equip_slot(loadout: EquipmentLoadout, slot_id: StringName, tag
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lock_lbl.add_theme_font_size_override("font_size", 9)
 		lock_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_GOLD)
+		lock_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		lock_lbl.add_theme_constant_override("outline_size", 2)
 		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(lock_lbl)
 		var msg_1h: String = "Однорукий боец: вторая рука всегда считается свободной (активирует синергии одной руки)."
 		btn.tooltip_text = msg_1h
+		btn.mouse_entered.connect(func() -> void:
+			_set_feedback(msg_1h, false)
+		)
 		btn.pressed.connect(func() -> void:
 			_set_feedback(msg_1h, false)
 		)
@@ -511,15 +516,15 @@ func _create_doll_equip_slot(loadout: EquipmentLoadout, slot_id: StringName, tag
 		icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon_rect.position = Vector2(7.0, 6.0)
-		icon_rect.size = Vector2(26.0, 26.0)
+		icon_rect.position = Vector2(5.0, 5.0)
+		icon_rect.size = Vector2(32.0, 32.0)
 		icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if is_2h_mirror:
 			icon_rect.modulate = Color(0.75, 0.80, 0.90, 0.45)
 		btn.add_child(icon_rect)
 		
-		var corner_txt: String = "2Р" if (is_2h_mirror or display_item.occupies_both_hands()) else tag_short
-		_add_slot_corner_tag(btn, corner_txt, InventoryVisualFactory.TEXT_GOLD if is_2h_mirror else InventoryVisualFactory.TEXT_SECONDARY)
+		if is_2h_mirror:
+			_add_slot_corner_tag(btn, "2Р", InventoryVisualFactory.TEXT_GOLD)
 		
 		var slot_name: String = InventoryTypes.get_slot_display_name(slot_id)
 		var hover_info: String = "%s: %s (%s) — клик: снять в сумку." % [slot_name, display_item.display_name, display_item.get_stat_summary()]
@@ -541,14 +546,16 @@ func _create_doll_equip_slot(loadout: EquipmentLoadout, slot_id: StringName, tag
 		ghost_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		ghost_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ghost_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		ghost_rect.position = Vector2(12.0, 10.0)
-		ghost_rect.size = Vector2(16.0, 16.0)
+		ghost_rect.position = Vector2(11.0, 11.0)
+		ghost_rect.size = Vector2(20.0, 20.0)
 		ghost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(ghost_rect)
 		
-		_add_slot_corner_tag(btn, tag_short, InventoryVisualFactory.TEXT_DISABLED)
 		var empty_tip: String = "%s: пусто (выберите предмет в сетке «ЭКИП» справа)." % InventoryTypes.get_slot_display_name(slot_id)
 		btn.tooltip_text = empty_tip
+		btn.mouse_entered.connect(func() -> void:
+			_set_feedback(empty_tip, false)
+		)
 		btn.pressed.connect(func() -> void:
 			_set_feedback(empty_tip, false)
 		)
@@ -559,7 +566,7 @@ func _create_doll_crest_cell(member_data: CombatantData, status: Dictionary) -> 
 	var btn: Button = Button.new()
 	btn.text = ""
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(40.0, 40.0)
+	btn.custom_minimum_size = Vector2(42.0, 42.0)
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	
 	var eff_god: BattleTypes.GodId = member_data.patron_god
@@ -581,12 +588,10 @@ func _create_doll_crest_cell(member_data: CombatantData, status: Dictionary) -> 
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ic.position = Vector2(9.0, 7.0)
-	ic.size = Vector2(22.0, 22.0)
+	ic.position = Vector2(7.0, 7.0)
+	ic.size = Vector2(28.0, 28.0)
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(ic)
-	
-	_add_slot_corner_tag(btn, "ГЕРБ", InventoryVisualFactory.TEXT_GOLD if (has_bl or has_syn) else InventoryVisualFactory.TEXT_SECONDARY)
 	
 	var summary_parts: PackedStringArray = PackedStringArray()
 	if eff_god != BattleTypes.GodId.NONE:
@@ -617,7 +622,7 @@ func _create_doll_crest_cell(member_data: CombatantData, status: Dictionary) -> 
 func _add_slot_corner_tag(btn: Button, txt: String, col: Color) -> void:
 	var lbl: Label = Label.new()
 	lbl.text = txt
-	lbl.position = Vector2(3.0, 28.0)
+	lbl.position = Vector2(4.0, 29.0)
 	lbl.size = Vector2(34.0, 10.0)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lbl.add_theme_font_size_override("font_size", 7)
@@ -631,16 +636,16 @@ func _refresh_bars_stats_and_traits(member_data: CombatantData, status: Dictiona
 	if member_data == null or status.is_empty():
 		return
 	
-	# 1. Шкала HP
+	# 1. Шкала HP (подпись HP вынесена слева от бара, внутри только cur/max)
 	var cur_hp: int = int(status.get("current_hp", 100))
 	var max_hp_v: int = maxi(1, int(status.get("max_hp", 100)))
 	if _hp_bar != null:
 		_hp_bar.max_value = float(max_hp_v)
 		_hp_bar.value = float(cur_hp)
 	if _hp_bar_label != null:
-		_hp_bar_label.text = "HP %d/%d" % [cur_hp, max_hp_v]
+		_hp_bar_label.text = "%d/%d" % [cur_hp, max_hp_v]
 	
-	# 2. Шкала Потока / единственного бака рекрута
+	# 2. Шкала Потока / единственного бака рекрута (иконка вынесена слева, внутри только cur/max)
 	var work_type: BattleTypes.ResourceType = member_data.primary_resource
 	if member_data.is_hero and member_data.equipment_loadout != null:
 		work_type = member_data.equipment_loadout.resolve_hero_flow_mode(member_data.default_flow_mode)
@@ -671,8 +676,7 @@ func _refresh_bars_stats_and_traits(member_data: CombatantData, status: Dictiona
 	if _res_bar_icon != null:
 		_res_bar_icon.texture = InventoryVisualFactory.get_resource_icon(work_type)
 	if _res_bar_label != null:
-		var tag_str: String = "Поток(%s)" % BattleTypes.get_resource_short_tag(work_type) if member_data.is_hero else BattleTypes.get_resource_short_tag(work_type)
-		_res_bar_label.text = "%s %d/%d" % [tag_str, res_cur, res_max]
+		_res_bar_label.text = "%d/%d" % [res_cur, res_max]
 	
 	# 3. Иконочная полоса статов
 	if _atk_val_lbl != null:
@@ -686,10 +690,12 @@ func _refresh_bars_stats_and_traits(member_data: CombatantData, status: Dictiona
 	if _crit_val_lbl != null:
 		_crit_val_lbl.text = "%d%%" % roundi(float(status.get("crit_chance", 0.05)) * 100.0)
 	
-	# 4. Компактная сводка синергии, Резонанса, Дара бога и ограничений
+	# 4. Компактная сводка режима ресурса, синергии, Резонанса, Дара бога и ограничений
 	if _synergy_label != null:
 		var lines: PackedStringArray = PackedStringArray()
 		var line1_parts: PackedStringArray = PackedStringArray()
+		var res_mode_str: String = "Поток: %s" % BattleTypes.get_resource_short_tag(work_type) if member_data.is_hero else BattleTypes.get_resource_display_name(work_type)
+		line1_parts.append(res_mode_str)
 		var syn_v: Variant = status.get("active_synergies", [])
 		if syn_v is Array and not (syn_v as Array).is_empty():
 			for entry: Variant in syn_v:
@@ -706,10 +712,12 @@ func _refresh_bars_stats_and_traits(member_data: CombatantData, status: Dictiona
 		if bool(status.get("has_flow_passive", false)):
 			line1_parts.append("🔥 ≥90%→Ожог")
 		
-		if not line1_parts.is_empty():
-			lines.append(" · ".join(line1_parts))
+		lines.append(" · ".join(line1_parts))
 		
 		var rules_parts: PackedStringArray = PackedStringArray()
+		var hands_cnt: int = member_data.equipment_loadout.available_hands if member_data.equipment_loadout != null else 2
+		if hands_cnt == 1:
+			rules_parts.append("1 рука")
 		rules_parts.append("Тяж: %s" % ("да" if (member_data.is_hero or member_data.can_wear_heavy) else "НЕТ"))
 		if not member_data.gifts.is_empty():
 			var g_names: PackedStringArray = PackedStringArray()
@@ -729,15 +737,8 @@ func _refresh_bars_stats_and_traits(member_data: CombatantData, status: Dictiona
 func _refresh_right_column() -> void:
 	_apply_tab_visual(_tab_eq_btn, _tab_eq_lbl, _active_tab == ActiveTab.EQUIPMENT, "ЭКИП")
 	_apply_tab_visual(_tab_cons_btn, _tab_cons_lbl, _active_tab == ActiveTab.CONSUMABLES, "ВЕЩИ")
-	
-	var ship_cnt: int = GameManager.ship_roster.size() if GameManager != null else 0
-	var ship_cap: String = "ОТРЯД(%d)" % ship_cnt if ship_cnt > 0 else "ОТРЯД"
-	_apply_tab_visual(_tab_ship_btn, _tab_ship_lbl, _active_tab == ActiveTab.SHIP_ROSTER, ship_cap)
-	
-	var signs_cnt: int = GameManager.rune_state.signs_available if (GameManager != null and GameManager.rune_state != null) else 0
-	var runes_cap: String = "РУНЫ(%d)" % signs_cnt if signs_cnt > 0 else "РУНЫ"
-	_apply_tab_visual(_tab_runes_btn, _tab_runes_lbl, _active_tab == ActiveTab.RUNES, runes_cap)
-	
+	_apply_tab_visual(_tab_ship_btn, _tab_ship_lbl, _active_tab == ActiveTab.SHIP_ROSTER, "ОТРЯД")
+	_apply_tab_visual(_tab_runes_btn, _tab_runes_lbl, _active_tab == ActiveTab.RUNES, "РУНЫ")
 	_apply_tab_visual(_tab_gods_btn, _tab_gods_lbl, _active_tab == ActiveTab.GODS, "БОГИ")
 	
 	var show_inspector: bool = (_active_tab == ActiveTab.EQUIPMENT or _active_tab == ActiveTab.CONSUMABLES)
@@ -767,7 +768,9 @@ func _apply_tab_visual(btn: Button, lbl: Label, is_active: bool, caption: String
 	btn.add_theme_stylebox_override("pressed", InventoryVisualFactory.get_tab_style(true, false))
 	if lbl != null:
 		lbl.text = caption
-		lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_GOLD if is_active else InventoryVisualFactory.TEXT_PRIMARY)
+		lbl.add_theme_color_override("font_color", Color("#fff8e6") if is_active else InventoryVisualFactory.TEXT_PRIMARY)
+		lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		lbl.add_theme_constant_override("outline_size", 1 if is_active else 0)
 
 # =========================================================================
 # ВКЛАДКА 1: ЭКИП (СЕТКА 5 КОЛОНОК + НИЖНИЙ ИНСПЕКТОР)
@@ -790,7 +793,7 @@ func _rebuild_equipment_grid(member_data: CombatantData) -> void:
 	var grid: GridContainer = GridContainer.new()
 	grid.columns = GRID_COLUMNS
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("h_separation", 5)
 	grid.add_theme_constant_override("v_separation", 4)
 	_item_list_container.add_child(grid)
 	
@@ -815,7 +818,7 @@ func _create_equip_grid_cell(eq: EquipmentItemData, idx: int, member_data: Comba
 	var btn: Button = Button.new()
 	btn.text = ""
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(62.0, 44.0)
+	btn.custom_minimum_size = Vector2(60.0, 48.0)
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	btn.add_theme_stylebox_override("normal", InventoryVisualFactory.get_slot_style("selected" if is_sel else "normal"))
 	btn.add_theme_stylebox_override("hover", InventoryVisualFactory.get_slot_style("selected" if is_sel else "hover"))
@@ -827,36 +830,42 @@ func _create_equip_grid_cell(eq: EquipmentItemData, idx: int, member_data: Comba
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ic.position = Vector2(17.0, 8.0)
-	ic.size = Vector2(28.0, 28.0)
+	ic.position = Vector2(13.0, 7.0)
+	ic.size = Vector2(34.0, 34.0)
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if not allowed_any:
-		ic.modulate = Color(0.46, 0.50, 0.58, 0.72)
+		ic.modulate = Color(0.55, 0.58, 0.65, 0.78)
 	btn.add_child(ic)
 	
 	if eq.is_legendary or eq.is_hero_signature:
 		var badge: Label = Label.new()
 		badge.text = "★" if eq.is_legendary else "✦"
-		badge.position = Vector2(4.0, 1.0)
+		badge.position = Vector2(4.0, 2.0)
 		badge.add_theme_font_size_override("font_size", 8)
 		badge.add_theme_color_override("font_color", InventoryVisualFactory.GOLD_BRIGHT if eq.is_legendary else InventoryVisualFactory.TEXT_RUNE_CYAN)
+		badge.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		badge.add_theme_constant_override("outline_size", 1)
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(badge)
 	
 	if not allowed_any:
 		var lock_mark: Label = Label.new()
 		lock_mark.text = "✕"
-		lock_mark.position = Vector2(49.0, 1.0)
+		lock_mark.position = Vector2(47.0, 2.0)
 		lock_mark.add_theme_font_size_override("font_size", 8)
 		lock_mark.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_DANGER)
+		lock_mark.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		lock_mark.add_theme_constant_override("outline_size", 2)
 		lock_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(lock_mark)
 	elif eq.occupies_both_hands():
 		var h2_lbl: Label = Label.new()
 		h2_lbl.text = "2Р"
-		h2_lbl.position = Vector2(45.0, 29.0)
+		h2_lbl.position = Vector2(43.0, 34.0)
 		h2_lbl.add_theme_font_size_override("font_size", 7)
 		h2_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_SECONDARY)
+		h2_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		h2_lbl.add_theme_constant_override("outline_size", 2)
 		h2_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(h2_lbl)
 	
@@ -1027,7 +1036,7 @@ func _rebuild_consumables_grid(member_data: CombatantData) -> void:
 	var grid: GridContainer = GridContainer.new()
 	grid.columns = GRID_COLUMNS
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("h_separation", 5)
 	grid.add_theme_constant_override("v_separation", 4)
 	_item_list_container.add_child(grid)
 	
@@ -1051,7 +1060,7 @@ func _create_consumable_grid_cell(entry: Dictionary, idx: int) -> Button:
 	var btn: Button = Button.new()
 	btn.text = ""
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(62.0, 44.0)
+	btn.custom_minimum_size = Vector2(60.0, 48.0)
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	btn.add_theme_stylebox_override("normal", InventoryVisualFactory.get_slot_style("selected" if is_sel else "normal"))
 	btn.add_theme_stylebox_override("hover", InventoryVisualFactory.get_slot_style("selected" if is_sel else "hover"))
@@ -1063,16 +1072,16 @@ func _create_consumable_grid_cell(entry: Dictionary, idx: int) -> Button:
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ic.position = Vector2(17.0, 7.0)
-	ic.size = Vector2(28.0, 28.0)
+	ic.position = Vector2(13.0, 7.0)
+	ic.size = Vector2(34.0, 34.0)
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if not cons.usable_in_overworld:
-		ic.modulate = Color(0.58, 0.62, 0.70, 0.80)
+		ic.modulate = Color(0.55, 0.58, 0.65, 0.78)
 	btn.add_child(ic)
 	
 	var cnt_lbl: Label = Label.new()
 	cnt_lbl.text = "x%d" % cnt
-	cnt_lbl.position = Vector2(26.0, 29.0)
+	cnt_lbl.position = Vector2(24.0, 33.0)
 	cnt_lbl.size = Vector2(32.0, 12.0)
 	cnt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	cnt_lbl.add_theme_font_size_override("font_size", 8)
@@ -1140,7 +1149,7 @@ func _populate_consumable_inspector(entry: Dictionary, member_data: CombatantDat
 
 func _create_empty_grid_cell() -> Panel:
 	var p: Panel = Panel.new()
-	p.custom_minimum_size = Vector2(62.0, 44.0)
+	p.custom_minimum_size = Vector2(60.0, 48.0)
 	p.add_theme_stylebox_override("panel", InventoryVisualFactory.get_slot_style("normal"))
 	return p
 

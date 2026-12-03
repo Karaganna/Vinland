@@ -14,7 +14,7 @@ var active_player_index: int = 0
 var active_enemy_index: int = 0
 
 var _player_turn_order: Array[int] = []
-var _player_order_pos: int = -1
+var _remaining_player_indices: Array[int] = []
 var _enemy_turn_order: Array[int] = []
 var _enemy_order_pos: int = -1
 
@@ -35,6 +35,7 @@ var enemy_pending_target: Combatant = null
 
 ## Итоги боя и режим запуска (оверворлд или автономная песочница F6)
 var is_overworld_battle: bool = false
+var battle_background_path: String = BattleUIBuilder.ARENA_BG_PATH
 var battle_victory: bool = false
 var battle_by_vow: bool = false
 var outcome_message: String = ""
@@ -101,20 +102,69 @@ func get_active_enemy() -> Combatant:
 ## Строит очередь хода отряда игрока с учетом эффективной скорости (SLOW) и статуса ACT_LAST
 func reset_player_turn_cursor() -> bool:
 	_player_turn_order = _build_turn_order(player_party)
-	_player_order_pos = -1
+	_remaining_player_indices = _player_turn_order.duplicate()
 	active_player_index = -1
-	return advance_to_next_alive_player()
+	return _select_first_available_player()
+
+## Возвращает индексы живых бойцов отряда, которые ещё не ходили в текущем раунде
+func get_selectable_player_indices() -> Array[int]:
+	var result: Array[int] = []
+	for party_idx: int in _remaining_player_indices:
+		if party_idx >= 0 and party_idx < player_party.size():
+			var c: Combatant = player_party[party_idx]
+			if c != null and c.is_alive():
+				result.append(party_idx)
+	return result
+
+func is_player_selectable(party_idx: int) -> bool:
+	if party_idx < 0 or party_idx >= player_party.size():
+		return false
+	var c: Combatant = player_party[party_idx]
+	if c == null or not c.is_alive():
+		return false
+	return _remaining_player_indices.has(party_idx)
+
+func select_player_by_index(party_idx: int) -> bool:
+	if not is_player_selectable(party_idx):
+		return false
+	active_player_index = party_idx
+	return true
+
+func cycle_active_player(step: int) -> bool:
+	var selectable: Array[int] = get_selectable_player_indices()
+	if selectable.is_empty():
+		active_player_index = player_party.size()
+		return false
+	if selectable.size() == 1:
+		active_player_index = selectable[0]
+		return false
+	selectable.sort()
+	var cur_pos: int = selectable.find(active_player_index)
+	if cur_pos < 0:
+		active_player_index = selectable[0]
+		return true
+	var count: int = selectable.size()
+	var next_pos: int = posmod(cur_pos + step, count)
+	var next_idx: int = selectable[next_pos]
+	if next_idx == active_player_index:
+		return false
+	active_player_index = next_idx
+	return true
 
 func advance_to_next_alive_player() -> bool:
-	_player_order_pos += 1
-	while _player_order_pos < _player_turn_order.size():
-		var party_idx: int = _player_turn_order[_player_order_pos]
+	if _remaining_player_indices.has(active_player_index):
+		_remaining_player_indices.erase(active_player_index)
+	return _select_first_available_player()
+
+func _select_first_available_player() -> bool:
+	while not _remaining_player_indices.is_empty():
+		var party_idx: int = _remaining_player_indices[0]
 		if party_idx >= 0 and party_idx < player_party.size():
 			var c: Combatant = player_party[party_idx]
 			if c != null and c.is_alive():
 				active_player_index = party_idx
 				return true
-		_player_order_pos += 1
+		_remaining_player_indices.remove_at(0)
 	active_player_index = player_party.size()
 	return false
 

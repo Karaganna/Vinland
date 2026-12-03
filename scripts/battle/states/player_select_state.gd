@@ -2,7 +2,13 @@
 class_name PlayerSelectState
 extends BaseBattleState
 
-## Выбор действия, умения, расходника и цели (врага, части тела или союзника) активным бойцом
+## Выбор бойца отряда, меню действий, умения, расходника и цели (врага, части тела или союзника)
+enum SelectionPhase {
+	CHARACTER_SELECT,
+	ACTION_MENU,
+	SUB_MENU
+}
+
 enum SubMenuMode {
 	NONE,
 	SKILL_LIST,
@@ -10,6 +16,7 @@ enum SubMenuMode {
 	TARGET_SELECT
 }
 
+var _phase: SelectionPhase = SelectionPhase.CHARACTER_SELECT
 var _sub_menu_mode: SubMenuMode = SubMenuMode.NONE
 var _is_listening_ui: bool = false
 
@@ -20,6 +27,7 @@ func enter() -> void:
 	if _context == null:
 		return
 	
+	_phase = SelectionPhase.CHARACTER_SELECT
 	_sub_menu_mode = SubMenuMode.NONE
 	_context.clear_pending_player_action()
 	
@@ -35,6 +43,47 @@ func enter() -> void:
 		_emit_transition(&"enemy_turn")
 		return
 	
+	if _try_handle_automatic_status_turn(actor):
+		return
+	
+	_connect_ui()
+	if _context.ui != null:
+		_context.ui.set_selectable_party_indices(_context.get_selectable_player_indices())
+	_refresh_ui()
+	if _context.ui != null:
+		_context.ui.hide_sub_menu()
+		_context.ui.set_action_menu_visible(false)
+	_emit_character_select_prompt(actor)
+
+func exit() -> void:
+	_disconnect_ui()
+	_phase = SelectionPhase.CHARACTER_SELECT
+	_sub_menu_mode = SubMenuMode.NONE
+	if _context != null and _context.ui != null:
+		_context.ui.hide_sub_menu()
+		_context.ui.set_action_menu_visible(false)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_listening_ui or _context == null or _phase != SelectionPhase.CHARACTER_SELECT:
+		return
+	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
+		get_viewport().set_input_as_handled()
+		_cycle_character(-1)
+		return
+	if event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down") or event.is_action_pressed("ui_focus_next"):
+		get_viewport().set_input_as_handled()
+		_cycle_character(1)
+		return
+	var accept_pressed: bool = event.is_action_pressed("ui_accept")
+	if not accept_pressed and InputMap.has_action("interact"):
+		accept_pressed = event.is_action_pressed("interact")
+	if accept_pressed:
+		get_viewport().set_input_as_handled()
+		_open_action_menu_for_active()
+
+func _try_handle_automatic_status_turn(actor: Combatant) -> bool:
+	if actor == null:
+		return false
 	# Проверка статусов потери хода (SLEEP, FREEZE, STUN, KNOCKED_DOWN, STAGGER)
 	if actor.is_incapacitated():
 		actor.resources.decay_rage_on_idle_or_block()
@@ -42,8 +91,7 @@ func enter() -> void:
 		_emit_log("%s %s и пропускает ход!" % [actor.display_name, status_text])
 		_refresh_ui()
 		_advance_player_or_go_enemy_turn()
-		return
-	
+		return true
 	# Проверка статуса HYPNOSIS (случайная цель среди всех живых бойцов)
 	if actor.is_hypnotized():
 		var all_alive: Array[Combatant] = _context.get_all_alive_combatants()
@@ -55,21 +103,67 @@ func enter() -> void:
 			_context.pending_target_part = null
 			_emit_log("%s под гипнозом атакует случайную цель (%s)!" % [actor.display_name, random_target.display_name])
 			_emit_transition(&"player_action")
-			return
-	
-	_connect_ui()
+			return true
+	return false
+
+func _emit_character_select_prompt(actor: Combatant) -> void:
+	if actor == null:
+		return
+	var selectable_count: int = _context.get_selectable_player_indices().size()
+	if selectable_count > 1:
+		_emit_log("[Ход %d] Выберите бойца: %s (←/→ или клик, Enter — действия)" % [_context.turn_number, actor.display_name])
+	else:
+		_emit_log("[Ход %d] Ход бойца: %s (Enter или клик — действия)" % [_context.turn_number, actor.display_name])
+
+func _cycle_character(step: int) -> void:
+	if _context == null:
+		return
+	if not _context.cycle_active_player(step):
+		return
+	var actor: Combatant = _context.get_active_player()
+	if actor == null:
+		return
+	if _try_handle_automatic_status_turn(actor):
+		return
 	_refresh_ui()
+	_emit_character_select_prompt(actor)
+
+func _open_action_menu_for_active() -> void:
+	if _context == null:
+		return
+	var actor: Combatant = _context.get_active_player()
+	if actor == null:
+		return
+	if _try_handle_automatic_status_turn(actor):
+		return
+	_phase = SelectionPhase.ACTION_MENU
+	_sub_menu_mode = SubMenuMode.NONE
 	if _context.ui != null:
 		_context.ui.hide_sub_menu()
 		_context.ui.set_action_menu_visible(true, actor)
 	_emit_log("[Ход %d] Выберите действие для: %s" % [_context.turn_number, actor.display_name])
 
-func exit() -> void:
-	_disconnect_ui()
+func _on_party_member_clicked(party_index: int) -> void:
+	if _context == null or _phase == SelectionPhase.SUB_MENU:
+		return
+	if not _context.is_player_selectable(party_index):
+		return
+	if party_index == _context.active_player_index:
+		if _phase == SelectionPhase.CHARACTER_SELECT:
+			_open_action_menu_for_active()
+		return
+	if not _context.select_player_by_index(party_index):
+		return
+	_phase = SelectionPhase.CHARACTER_SELECT
 	_sub_menu_mode = SubMenuMode.NONE
-	if _context != null and _context.ui != null:
+	if _context.ui != null:
 		_context.ui.hide_sub_menu()
 		_context.ui.set_action_menu_visible(false)
+	var actor: Combatant = _context.get_active_player()
+	if _try_handle_automatic_status_turn(actor):
+		return
+	_refresh_ui()
+	_emit_character_select_prompt(actor)
 
 func _connect_ui() -> void:
 	if _context == null or _context.ui == null or _is_listening_ui:
@@ -80,6 +174,7 @@ func _connect_ui() -> void:
 	ui.item_selected.connect(_on_item_selected)
 	ui.target_selected.connect(_on_target_selected)
 	ui.cancel_requested.connect(_on_cancel_requested)
+	ui.party_member_clicked.connect(_on_party_member_clicked)
 	_is_listening_ui = true
 
 func _disconnect_ui() -> void:
@@ -96,6 +191,8 @@ func _disconnect_ui() -> void:
 		ui.target_selected.disconnect(_on_target_selected)
 	if ui.cancel_requested.is_connected(_on_cancel_requested):
 		ui.cancel_requested.disconnect(_on_cancel_requested)
+	if ui.party_member_clicked.is_connected(_on_party_member_clicked):
+		ui.party_member_clicked.disconnect(_on_party_member_clicked)
 	_is_listening_ui = false
 
 func _on_action_selected(action_type: BattleTypes.ActionType) -> void:
@@ -115,6 +212,7 @@ func _on_action_selected(action_type: BattleTypes.ActionType) -> void:
 			_open_target_selection_or_execute(actor.basic_attack)
 		BattleTypes.ActionType.SKILL:
 			_context.pending_action_type = BattleTypes.ActionType.SKILL
+			_phase = SelectionPhase.SUB_MENU
 			_sub_menu_mode = SubMenuMode.SKILL_LIST
 			if _context.ui != null:
 				_context.ui.show_skill_list(actor)
@@ -132,6 +230,7 @@ func _on_action_selected(action_type: BattleTypes.ActionType) -> void:
 				_emit_log("В инвентаре нет доступных расходников.")
 				return
 			_context.pending_action_type = BattleTypes.ActionType.ITEM
+			_phase = SelectionPhase.SUB_MENU
 			_sub_menu_mode = SubMenuMode.ITEM_LIST
 			if _context.ui != null:
 				_context.ui.show_item_list(entries)
@@ -162,6 +261,7 @@ func _on_item_selected(item: ConsumableItemData) -> void:
 	_context.pending_skill = null
 	var alive_allies: Array[Combatant] = _context.get_alive_players()
 	if alive_allies.size() > 1 and _context.ui != null:
+		_phase = SelectionPhase.SUB_MENU
 		_sub_menu_mode = SubMenuMode.TARGET_SELECT
 		_context.ui.show_ally_selection(alive_allies)
 		return
@@ -176,21 +276,31 @@ func _on_target_selected(target: Combatant, part: EnemyPartState) -> void:
 
 func _on_cancel_requested() -> void:
 	var actor: Combatant = _context.get_active_player()
-	if _sub_menu_mode == SubMenuMode.TARGET_SELECT and _context.pending_action_type == BattleTypes.ActionType.SKILL and actor != null:
-		_sub_menu_mode = SubMenuMode.SKILL_LIST
+	if _phase == SelectionPhase.SUB_MENU:
+		if _sub_menu_mode == SubMenuMode.TARGET_SELECT and _context.pending_action_type == BattleTypes.ActionType.SKILL and actor != null:
+			_sub_menu_mode = SubMenuMode.SKILL_LIST
+			if _context.ui != null:
+				_context.ui.show_skill_list(actor)
+			return
+		if _sub_menu_mode == SubMenuMode.TARGET_SELECT and _context.pending_action_type == BattleTypes.ActionType.ITEM and GameManager != null and GameManager.inventory != null:
+			_sub_menu_mode = SubMenuMode.ITEM_LIST
+			if _context.ui != null:
+				_context.ui.show_item_list(GameManager.inventory.get_consumables(true, false))
+			return
+		_phase = SelectionPhase.ACTION_MENU
+		_sub_menu_mode = SubMenuMode.NONE
 		if _context.ui != null:
-			_context.ui.show_skill_list(actor)
-		return
-	if _sub_menu_mode == SubMenuMode.TARGET_SELECT and _context.pending_action_type == BattleTypes.ActionType.ITEM and GameManager != null and GameManager.inventory != null:
-		_sub_menu_mode = SubMenuMode.ITEM_LIST
-		if _context.ui != null:
-			_context.ui.show_item_list(GameManager.inventory.get_consumables(true, false))
+			_context.ui.hide_sub_menu()
+			_context.ui.set_action_menu_visible(true, actor)
 		return
 	
-	_sub_menu_mode = SubMenuMode.NONE
-	if _context.ui != null:
-		_context.ui.hide_sub_menu()
-		_context.ui.set_action_menu_visible(true, actor)
+	if _phase == SelectionPhase.ACTION_MENU:
+		_phase = SelectionPhase.CHARACTER_SELECT
+		_sub_menu_mode = SubMenuMode.NONE
+		if _context.ui != null:
+			_context.ui.hide_sub_menu()
+			_context.ui.set_action_menu_visible(false)
+		_emit_character_select_prompt(actor)
 
 func _open_target_selection_or_execute(skill: SkillData) -> void:
 	var actor: Combatant = _context.get_active_player()
@@ -235,6 +345,7 @@ func _open_target_selection_or_execute(skill: SkillData) -> void:
 			_context.pending_target_part = null
 			_emit_transition(&"player_action")
 			return
+		_phase = SelectionPhase.SUB_MENU
 		_sub_menu_mode = SubMenuMode.TARGET_SELECT
 		if _context.ui != null:
 			_context.ui.show_ally_selection(candidates)
@@ -251,6 +362,7 @@ func _open_target_selection_or_execute(skill: SkillData) -> void:
 		_emit_transition(&"player_action")
 		return
 	
+	_phase = SelectionPhase.SUB_MENU
 	_sub_menu_mode = SubMenuMode.TARGET_SELECT
 	if _context.ui != null:
 		_context.ui.show_target_and_part_selection(alive_enemies)

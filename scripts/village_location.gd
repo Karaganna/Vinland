@@ -5,7 +5,14 @@ extends Node2D
 const VILLAGE_WIDTH: float = 1672.0
 const VILLAGE_HEIGHT: float = 941.0
 const PLAYER_SCENE_PATH: String = "res://scenes/Player.tscn"
+const GROUND_TONE_SHADER_PATH: String = "res://assets/shaders/ground_tone.gdshader"
+const SHADOW_TEX_WIDTH: int = 64
+const SHADOW_TEX_HEIGHT: int = 32
+const SHADOW_BASE_COLOR: Color = Color(0.047058824, 0.0627451, 0.14117648, 1.0)
+const SHADOW_MAX_ALPHA: float = 0.42
 
+## Идентификатор локации для привязки фона боевой арены
+@export var location_id: String = "village"
 ## Стартовая позиция перед дверью верхнего левого дома героя (с запасом ниже HouseDoorTrigger)
 @export var default_spawn_position: Vector2 = Vector2(340.0, 356.0)
 @export var player_visual_scale: Vector2 = Vector2(1.0, 1.0)
@@ -18,16 +25,51 @@ const PLAYER_SCENE_PATH: String = "res://scenes/Player.tscn"
 ## Защита от случайного срабатывания дверного триггера в первые доли секунды после входа в сцену
 @export_range(0.0, 2.0, 0.05) var door_entry_grace_seconds: float = 0.45
 
+@export_group("Ground Tone Shader")
+## Насыщенность фона земли (ниже — спокойнее и глубже фон)
+@export_range(0.0, 2.0, 0.01) var ground_saturation: float = 0.72:
+	set(value):
+		ground_saturation = value
+		_update_ground_tone_uniforms()
+## Контраст фона земли (ниже — тёмные пятна грязи не спорят с контурами зданий)
+@export_range(0.0, 2.0, 0.01) var ground_contrast: float = 0.82:
+	set(value):
+		ground_contrast = value
+		_update_ground_tone_uniforms()
+## Яркость фона земли
+@export_range(0.0, 2.0, 0.01) var ground_brightness: float = 0.94:
+	set(value):
+		ground_brightness = value
+		_update_ground_tone_uniforms()
+## Холодный сланцево-синий оттенок для отделения земли от тёплых зданий и персонажа
+@export var ground_tint_color: Color = Color(0.84, 0.90, 1.0, 1.0):
+	set(value):
+		ground_tint_color = value
+		_update_ground_tone_uniforms()
+
+@export_group("Lighting")
+## Мягкий холодный зимний оттенок глобального освещения деревни (CanvasModulate)
+@export var ambient_tint: Color = Color(0.76, 0.82, 0.92, 1.0):
+	set(value):
+		ambient_tint = value
+		if _ambient_modulate != null:
+			_ambient_modulate.color = ambient_tint
+
 var player: Player = null
 var _inventory_overlay: InventoryMenuOverlay = null
 var _scene_enter_grace_until_msec: int = 0
+var _ground_shader_material: ShaderMaterial = null
+var _contact_shadow_texture: ImageTexture = null
+var _ambient_modulate: CanvasModulate = null
 
 func _ready() -> void:
-	GameManager.current_location_id = "village"
+	GameManager.set_current_location(location_id)
 	_scene_enter_grace_until_msec = Time.get_ticks_msec() + roundi(door_entry_grace_seconds * 1000.0)
 	
 	if not _has_map_background():
 		_setup_green_background()
+	else:
+		_apply_ground_tone_shader()
 	if get_node_or_null("WorldCollisions") == null:
 		_setup_boundaries()
 	
@@ -36,6 +78,8 @@ func _ready() -> void:
 	if enable_random_encounters:
 		_setup_village_battle_zone()
 	_setup_player_and_camera()
+	_setup_contact_shadows()
+	_setup_village_lighting()
 	_handle_return_from_battle()
 	_setup_inventory_overlay()
 
@@ -278,3 +322,288 @@ func _setup_village_battle_zone() -> void:
 	zone.max_encounter_seconds = 45.0
 	zone.show_visual_marker = false
 	add_child(zone)
+
+func _apply_ground_tone_shader() -> void:
+	var map_sprite: Sprite2D = get_node_or_null("GroundLayer/MapBackground") as Sprite2D
+	if map_sprite == null:
+		return
+	if not ResourceLoader.exists(GROUND_TONE_SHADER_PATH):
+		return
+	var shader: Shader = load(GROUND_TONE_SHADER_PATH) as Shader
+	if shader == null:
+		return
+	_ground_shader_material = ShaderMaterial.new()
+	_ground_shader_material.shader = shader
+	_update_ground_tone_uniforms()
+	map_sprite.material = _ground_shader_material
+
+func _update_ground_tone_uniforms() -> void:
+	if _ground_shader_material == null:
+		return
+	_ground_shader_material.set_shader_parameter("saturation", ground_saturation)
+	_ground_shader_material.set_shader_parameter("contrast", ground_contrast)
+	_ground_shader_material.set_shader_parameter("brightness", ground_brightness)
+	_ground_shader_material.set_shader_parameter("tint_color", ground_tint_color)
+
+func _create_pixel_shadow_texture() -> ImageTexture:
+	if _contact_shadow_texture != null:
+		return _contact_shadow_texture
+	var img: Image = Image.create(SHADOW_TEX_WIDTH, SHADOW_TEX_HEIGHT, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var cx: float = float(SHADOW_TEX_WIDTH) * 0.5
+	var cy: float = float(SHADOW_TEX_HEIGHT) * 0.5
+	var rx: float = cx - 1.0
+	var ry: float = cy - 1.0
+	for py: int in range(SHADOW_TEX_HEIGHT):
+		var dy: float = (float(py) + 0.5 - cy) / ry
+		var dy2: float = dy * dy
+		for px: int in range(SHADOW_TEX_WIDTH):
+			var dx: float = (float(px) + 0.5 - cx) / rx
+			var dist: float = sqrt(dx * dx + dy2)
+			var alpha: float = 0.0
+			if dist <= 0.62:
+				alpha = SHADOW_MAX_ALPHA
+			elif dist <= 0.82:
+				alpha = SHADOW_MAX_ALPHA * 0.65
+			elif dist <= 1.0:
+				alpha = SHADOW_MAX_ALPHA * 0.30
+			if alpha > 0.0:
+				img.set_pixel(px, py, Color(SHADOW_BASE_COLOR.r, SHADOW_BASE_COLOR.g, SHADOW_BASE_COLOR.b, alpha))
+	_contact_shadow_texture = ImageTexture.create_from_image(img)
+	return _contact_shadow_texture
+
+func _setup_contact_shadows() -> void:
+	var shadow_tex: ImageTexture = _create_pixel_shadow_texture()
+	var shadow_layer: Node2D = get_node_or_null("ContactShadows") as Node2D
+	if shadow_layer == null:
+		shadow_layer = Node2D.new()
+		shadow_layer.name = "ContactShadows"
+		shadow_layer.z_index = -5
+		add_child(shadow_layer)
+	
+	# Контактные тени под основаниями зданий
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Buildings/HeroHouse", shadow_tex, 0.94, 36.0, Vector2(0.0, -6.0))
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Buildings/CentralLonghouse", shadow_tex, 0.94, 44.0, Vector2(0.0, -7.0))
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Buildings/UpperRightHouse", shadow_tex, 0.92, 36.0, Vector2(0.0, -6.0))
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Buildings/BlacksmithForge", shadow_tex, 0.94, 42.0, Vector2(0.0, -8.0))
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Buildings/MarketStall", shadow_tex, 0.94, 34.0, Vector2(0.0, -6.0))
+	
+	# Контактные тени под крупными пропсами
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Props/CampfireAndBenches", shadow_tex, 0.94, 86.0, Vector2(0.0, -46.0))
+	_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Props/LanternPost", shadow_tex, 0.42, 16.0, Vector2(22.0, -8.0))
+	if get_node_or_null("YSortWorld/Props/WoodenSignpost") != null:
+		_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Props/WoodenSignpost", shadow_tex, 0.65, 16.0, Vector2(0.0, -7.0))
+	else:
+		_add_sprite_contact_shadow(shadow_layer, "YSortWorld/Props/Signpost", shadow_tex, 0.65, 16.0, Vector2(0.0, -7.0))
+	
+	# Контактная тень под ногами игрока (дочерний Sprite2D)
+	_setup_player_contact_shadow(shadow_tex)
+
+func _add_sprite_contact_shadow(
+	shadow_layer: Node2D,
+	target_path: String,
+	shadow_tex: ImageTexture,
+	width_ratio: float,
+	shadow_height: float,
+	base_offset: Vector2
+) -> void:
+	var target: Sprite2D = get_node_or_null(target_path) as Sprite2D
+	if target == null:
+		return
+	var shadow_name: String = target.name + "Shadow"
+	if shadow_layer.get_node_or_null(shadow_name) != null:
+		return
+	
+	var local_size: Vector2 = _get_sprite_local_size(target)
+	var abs_scale: Vector2 = target.scale.abs()
+	var visual_width: float = local_size.x * abs_scale.x
+	var local_center_x: float = target.offset.x if target.centered else (target.offset.x + local_size.x * 0.5)
+	var local_bottom_y: float = (target.offset.y + local_size.y * 0.5) if target.centered else (target.offset.y + local_size.y)
+	var world_base: Vector2 = target.global_position + Vector2(local_center_x * target.scale.x, local_bottom_y * target.scale.y)
+	var local_pos: Vector2 = shadow_layer.to_local(world_base) + base_offset
+	var target_width: float = maxf(16.0, visual_width * width_ratio)
+	
+	var shadow_sprite: Sprite2D = Sprite2D.new()
+	shadow_sprite.name = shadow_name
+	shadow_sprite.texture = shadow_tex
+	shadow_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	shadow_sprite.centered = true
+	shadow_sprite.position = Vector2(roundf(local_pos.x), roundf(local_pos.y))
+	shadow_sprite.scale = Vector2(target_width / float(SHADOW_TEX_WIDTH), shadow_height / float(SHADOW_TEX_HEIGHT))
+	shadow_layer.add_child(shadow_sprite)
+
+func _setup_player_contact_shadow(shadow_tex: ImageTexture) -> void:
+	if player == null:
+		return
+	if player.get_node_or_null("ContactShadow") != null:
+		return
+	var shadow_sprite: Sprite2D = Sprite2D.new()
+	shadow_sprite.name = "ContactShadow"
+	shadow_sprite.texture = shadow_tex
+	shadow_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	shadow_sprite.centered = true
+	shadow_sprite.position = Vector2(0.0, 27.0)
+	shadow_sprite.scale = Vector2(28.0 / float(SHADOW_TEX_WIDTH), 12.0 / float(SHADOW_TEX_HEIGHT))
+	shadow_sprite.show_behind_parent = true
+	player.add_child(shadow_sprite)
+	player.move_child(shadow_sprite, 0)
+
+func _setup_village_lighting() -> void:
+	_ambient_modulate = get_node_or_null("VillageAmbientModulate") as CanvasModulate
+	if _ambient_modulate == null:
+		_ambient_modulate = CanvasModulate.new()
+		_ambient_modulate.name = "VillageAmbientModulate"
+		add_child(_ambient_modulate)
+	_ambient_modulate.color = ambient_tint
+	
+	var lights_layer: Node2D = get_node_or_null("VillageLights") as Node2D
+	if lights_layer == null:
+		lights_layer = Node2D.new()
+		lights_layer.name = "VillageLights"
+		add_child(lights_layer)
+	
+	# 1. Костёр (CampfireAndBenches) — широкий яркий тёплый свет + искры
+	_add_sprite_light(
+		lights_layer,
+		"CampfireLight",
+		"YSortWorld/Props/CampfireAndBenches",
+		Vector2(0.498, 0.394),
+		Color.html("#ff9d3b"),
+		1.35, 3.2, 0.22, 0.14, 5.4, 0.4,
+		0.24, true, 10, 14.0
+	)
+	
+	# 2. Кузница (BlacksmithForge) — красно-оранжевый свет из устья горна на наковальню + редкие искры
+	_add_sprite_light(
+		lights_layer,
+		"BlacksmithForgeLight",
+		"YSortWorld/Buildings/BlacksmithForge",
+		Vector2(0.254, 0.703),
+		Color.html("#ff6a2b"),
+		1.15, 2.4, 0.16, 0.09, 4.6, 1.7,
+		0.22, true, 5, 10.0
+	)
+	
+	# 3. Окна домов (HeroHouse и UpperRightHouse) — по 2 мягких янтарных пятна, без искр
+	_add_sprite_light(
+		lights_layer,
+		"HeroHouseWindowLeftLight",
+		"YSortWorld/Buildings/HeroHouse",
+		Vector2(0.277, 0.752),
+		Color.html("#ffb84d"),
+		0.75, 1.35, 0.04, 0.02, 2.6, 2.5,
+		0.17, false, 0, 6.0
+	)
+	_add_sprite_light(
+		lights_layer,
+		"HeroHouseWindowRightLight",
+		"YSortWorld/Buildings/HeroHouse",
+		Vector2(0.766, 0.757),
+		Color.html("#ffb84d"),
+		0.75, 1.35, 0.04, 0.02, 2.6, 3.9,
+		0.17, false, 0, 6.0
+	)
+	_add_sprite_light(
+		lights_layer,
+		"UpperRightHouseWindowLeftLight",
+		"YSortWorld/Buildings/UpperRightHouse",
+		Vector2(0.277, 0.752),
+		Color.html("#ffb84d"),
+		0.75, 1.35, 0.04, 0.02, 2.5, 4.8,
+		0.17, false, 0, 6.0
+	)
+	_add_sprite_light(
+		lights_layer,
+		"UpperRightHouseWindowRightLight",
+		"YSortWorld/Buildings/UpperRightHouse",
+		Vector2(0.766, 0.757),
+		Color.html("#ffb84d"),
+		0.75, 1.35, 0.04, 0.02, 2.7, 5.9,
+		0.17, false, 0, 6.0
+	)
+	
+	# 4. Факелы у входа главного дома (CentralLonghouse)
+	_add_sprite_light(
+		lights_layer,
+		"LonghouseTorchLeftLight",
+		"YSortWorld/Buildings/CentralLonghouse",
+		Vector2(0.347, 0.741),
+		Color.html("#ff8c32"),
+		1.0, 1.75, 0.14, 0.07, 5.0, 1.1,
+		0.20, false, 0, 6.0
+	)
+	_add_sprite_light(
+		lights_layer,
+		"LonghouseTorchRightLight",
+		"YSortWorld/Buildings/CentralLonghouse",
+		Vector2(0.701, 0.740),
+		Color.html("#ff8c32"),
+		1.0, 1.75, 0.14, 0.07, 5.2, 3.3,
+		0.20, false, 0, 6.0
+	)
+	
+	# 5. Фонарный столб (LanternPost) — подвесной фонарь + слабый отсвет у основания
+	_add_sprite_light(
+		lights_layer,
+		"LanternPostLampLight",
+		"YSortWorld/Props/LanternPost",
+		Vector2(0.491, 0.432),
+		Color.html("#ffae42"),
+		0.95, 1.45, 0.07, 0.03, 3.2, 2.2,
+		0.20, false, 0, 6.0
+	)
+	_add_sprite_light(
+		lights_layer,
+		"LanternPostBaseGlow",
+		"YSortWorld/Props/LanternPost",
+		Vector2(0.720, 0.940),
+		Color.html("#ffae42"),
+		0.42, 1.05, 0.03, 0.02, 3.2, 2.2,
+		0.16, false, 0, 6.0
+	)
+
+func _get_sprite_uv_world_position(sprite: Sprite2D, uv: Vector2) -> Vector2:
+	var local_size: Vector2 = _get_sprite_local_size(sprite)
+	var local_origin: Vector2 = (-local_size * 0.5 if sprite.centered else Vector2.ZERO) + sprite.offset
+	var local_point: Vector2 = local_origin + Vector2(local_size.x * uv.x, local_size.y * uv.y)
+	return sprite.to_global(local_point)
+
+func _add_sprite_light(
+	lights_layer: Node2D,
+	light_name: String,
+	target_path: String,
+	uv: Vector2,
+	color: Color,
+	energy: float,
+	scale_val: float,
+	energy_amp: float,
+	scale_amp: float,
+	speed: float,
+	phase: float,
+	halo_a: float,
+	embers: bool,
+	ember_cnt: int,
+	ember_rad: float
+) -> void:
+	if lights_layer.get_node_or_null(light_name) != null:
+		return
+	var target: Sprite2D = get_node_or_null(target_path) as Sprite2D
+	if target == null:
+		return
+	var world_pos: Vector2 = _get_sprite_uv_world_position(target, uv)
+	var light: FlickeringLight2D = FlickeringLight2D.new()
+	light.name = light_name
+	light.position = lights_layer.to_local(world_pos)
+	light.light_color = color
+	light.base_energy = energy
+	light.base_scale = scale_val
+	light.energy_amplitude = energy_amp
+	light.scale_amplitude = scale_amp
+	light.flicker_speed = speed
+	light.phase_offset = phase
+	light.halo_alpha = halo_a
+	light.enable_embers = embers
+	if embers:
+		light.ember_amount = ember_cnt
+		light.ember_emission_radius = ember_rad
+	lights_layer.add_child(light)

@@ -8,6 +8,8 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	if root == null:
 		return {}
 	
+	var inv_theme: Theme = InventoryVisualFactory.get_inventory_theme()
+	
 	# Компактная кованая кнопка открытия в правом верхнем углу оверворлда
 	var hud_btn: Button = Button.new()
 	hud_btn.name = "HudToggleButton"
@@ -16,6 +18,8 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	hud_btn.size = Vector2(120.0, 22.0)
 	hud_btn.focus_mode = Control.FOCUS_NONE
 	hud_btn.add_theme_font_size_override("font_size", 9)
+	if inv_theme != null:
+		hud_btn.theme = inv_theme
 	InventoryVisualFactory.style_iron_button(hud_btn, true)
 	root.add_child(hud_btn)
 	
@@ -28,6 +32,8 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	overlay_root.visible = false
 	overlay_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if inv_theme != null:
+		overlay_root.theme = inv_theme
 	root.add_child(overlay_root)
 	
 	var backdrop: ColorRect = ColorRect.new()
@@ -139,29 +145,12 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	left_vbox.add_theme_constant_override("separation", 3)
 	left_panel.add_child(left_vbox)
 	
-	# Верхняя сцена куклы (244x166)
+	# Верхняя сцена куклы (244x156): воин стоит свободно на сланцевом фоне без внутренней рамки
 	var doll_stage: Control = Control.new()
 	doll_stage.name = "DollStageControl"
-	doll_stage.custom_minimum_size = Vector2(244.0, 166.0)
+	doll_stage.custom_minimum_size = Vector2(244.0, 156.0)
 	doll_stage.clip_contents = true
 	left_vbox.add_child(doll_stage)
-	
-	var stage_niche: Panel = Panel.new()
-	stage_niche.name = "DollPedestalNiche"
-	stage_niche.position = Vector2(46.0, 2.0)
-	stage_niche.size = Vector2(152.0, 162.0)
-	stage_niche.add_theme_stylebox_override("panel", InventoryVisualFactory.get_inspector_recessed_style())
-	doll_stage.add_child(stage_niche)
-	
-	var doll_role_lbl: Label = Label.new()
-	doll_role_lbl.name = "MemberProfileLabel"
-	doll_role_lbl.position = Vector2(50.0, 6.0)
-	doll_role_lbl.size = Vector2(144.0, 14.0)
-	doll_role_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	doll_role_lbl.clip_text = true
-	doll_role_lbl.add_theme_font_size_override("font_size", 8)
-	doll_role_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_GOLD)
-	doll_stage.add_child(doll_role_lbl)
 	
 	var shadow_rect: TextureRect = TextureRect.new()
 	shadow_rect.name = "DollShadowRect"
@@ -169,8 +158,8 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	shadow_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	shadow_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	shadow_rect.stretch_mode = TextureRect.STRETCH_SCALE
-	shadow_rect.position = Vector2(78.0, 138.0)
-	shadow_rect.size = Vector2(88.0, 18.0)
+	shadow_rect.position = Vector2(76.0, 132.0)
+	shadow_rect.size = Vector2(92.0, 16.0)
 	shadow_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	doll_stage.add_child(shadow_rect)
 	
@@ -179,38 +168,38 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	doll_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	doll_sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	doll_sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	doll_sprite.position = Vector2(74.0, 22.0)
-	doll_sprite.size = Vector2(96.0, 128.0)
+	doll_sprite.position = Vector2(66.0, 10.0)
+	doll_sprite.size = Vector2(112.0, 134.0)
 	doll_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	doll_stage.add_child(doll_sprite)
 	
-	# Левый столбец (3 слота 40x40: Левая рука, Тело, Аксессуар 1)
+	# Левый столбец (3 слота 42x42: Левая рука, Тело, Аксессуар 1)
 	var left_slots_col: VBoxContainer = VBoxContainer.new()
 	left_slots_col.name = "LeftSlotsColumn"
-	left_slots_col.position = Vector2(2.0, 13.0)
-	left_slots_col.size = Vector2(40.0, 140.0)
-	left_slots_col.add_theme_constant_override("separation", 8)
+	left_slots_col.position = Vector2(2.0, 9.0)
+	left_slots_col.size = Vector2(42.0, 138.0)
+	left_slots_col.add_theme_constant_override("separation", 6)
 	doll_stage.add_child(left_slots_col)
 	
-	# Правый столбец (2 слота 40x40: Правая рука, Аксессуар 2 + 1 информационная ячейка-герб)
+	# Правый столбец (2 слота 42x42: Правая рука, Аксессуар 2 + 1 информационная ячейка-герб)
 	var right_slots_col: VBoxContainer = VBoxContainer.new()
 	right_slots_col.name = "RightSlotsColumn"
-	right_slots_col.position = Vector2(202.0, 13.0)
-	right_slots_col.size = Vector2(40.0, 140.0)
-	right_slots_col.add_theme_constant_override("separation", 8)
+	right_slots_col.position = Vector2(200.0, 9.0)
+	right_slots_col.size = Vector2(42.0, 138.0)
+	right_slots_col.add_theme_constant_override("separation", 6)
 	doll_stage.add_child(right_slots_col)
 	
-	# Парные пиксельные шкалы HP и Потока/бака
+	# Парные пиксельные шкалы HP и Потока/бака (подпись HP и иконка вынесены слева, зазор 8 px)
 	var bars_hbox: HBoxContainer = HBoxContainer.new()
 	bars_hbox.name = "VitalsBarsHBox"
-	bars_hbox.add_theme_constant_override("separation", 4)
+	bars_hbox.add_theme_constant_override("separation", 8)
 	left_vbox.add_child(bars_hbox)
 	
 	var hp_bar_dict: Dictionary = _build_vital_bar("HpBar", InventoryVisualFactory.BAR_HP, false)
-	bars_hbox.add_child(hp_bar_dict["bar"] as ProgressBar)
+	bars_hbox.add_child(hp_bar_dict["container"] as HBoxContainer)
 	
 	var res_bar_dict: Dictionary = _build_vital_bar("ResourceBar", InventoryVisualFactory.BAR_ENERGY, true)
-	bars_hbox.add_child(res_bar_dict["bar"] as ProgressBar)
+	bars_hbox.add_child(res_bar_dict["container"] as HBoxContainer)
 	
 	# Полоса иконочных статов (АТК, МАГ, ЗАЩ, СКР, Крит)
 	var stats_strip: HBoxContainer = HBoxContainer.new()
@@ -260,10 +249,10 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	right_vbox.add_theme_constant_override("separation", 4)
 	right_panel.add_child(right_vbox)
 	
-	# Полоса из 5 равных иконочных вкладок (height = 36 px)
+	# Полоса из 5 равных иконочных вкладок (height = 34 px)
 	var tabs_hbox: HBoxContainer = HBoxContainer.new()
 	tabs_hbox.name = "TabsHBox"
-	tabs_hbox.custom_minimum_size = Vector2(0.0, 36.0)
+	tabs_hbox.custom_minimum_size = Vector2(0.0, 34.0)
 	tabs_hbox.add_theme_constant_override("separation", 3)
 	right_vbox.add_child(tabs_hbox)
 	
@@ -282,9 +271,10 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	var tab_gods: Dictionary = _build_icon_tab_button("TabGodsButton", "gods", "БОГИ")
 	tabs_hbox.add_child(tab_gods["button"] as Button)
 	
-	# Гибкий вертикальный ScrollContainer между вкладками и закрепленным инспектором
+	# Гибкий вертикальный ScrollContainer между вкладками и закрепленным инспектором (154 px = ровно 3 ряда по 48 px + 2x4 px)
 	var item_scroll: ScrollContainer = ScrollContainer.new()
 	item_scroll.name = "ItemListScroll"
+	item_scroll.clip_contents = true
 	item_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	item_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	item_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -296,10 +286,10 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	item_list.add_theme_constant_override("separation", 4)
 	item_scroll.add_child(item_list)
 	
-	# Закрепленный инспектор выбранного предмета (height = 76 px, виден на ЭКИП и ВЕЩИ)
+	# Закрепленный инспектор выбранного предмета (height = 74 px, виден на ЭКИП и ВЕЩИ)
 	var inspector_panel: PanelContainer = PanelContainer.new()
 	inspector_panel.name = "InspectorPanel"
-	inspector_panel.custom_minimum_size = Vector2(0.0, 76.0)
+	inspector_panel.custom_minimum_size = Vector2(0.0, 74.0)
 	inspector_panel.clip_contents = true
 	inspector_panel.add_theme_stylebox_override("panel", InventoryVisualFactory.get_inspector_recessed_style())
 	right_vbox.add_child(inspector_panel)
@@ -312,7 +302,7 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	
 	var insp_icon_frame: PanelContainer = PanelContainer.new()
 	insp_icon_frame.name = "InspectorIconFrame"
-	insp_icon_frame.custom_minimum_size = Vector2(46.0, 46.0)
+	insp_icon_frame.custom_minimum_size = Vector2(48.0, 48.0)
 	insp_icon_frame.add_theme_stylebox_override("panel", InventoryVisualFactory.get_slot_style("selected"))
 	insp_hbox.add_child(insp_icon_frame)
 	
@@ -324,7 +314,7 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	insp_icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	insp_icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	insp_icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	insp_icon_rect.custom_minimum_size = Vector2(32.0, 32.0)
+	insp_icon_rect.custom_minimum_size = Vector2(34.0, 34.0)
 	insp_icon_center.add_child(insp_icon_rect)
 	
 	var insp_info_vbox: VBoxContainer = VBoxContainer.new()
@@ -396,7 +386,7 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 		"subtitle_label": title_sub_lbl,
 		"close_button": close_btn,
 		"member_selector_hbox": portraits_hbox,
-		"member_profile_label": doll_role_lbl,
+		"member_profile_label": null,
 		"doll_fullbody_sprite": doll_sprite,
 		"left_slots_column": left_slots_col,
 		"right_slots_column": right_slots_col,
@@ -434,22 +424,11 @@ static func build_overlay_ui(root: CanvasLayer) -> Dictionary:
 	}
 
 static func _build_vital_bar(p_name: String, fill_color: Color, with_icon: bool) -> Dictionary:
-	var bar: ProgressBar = ProgressBar.new()
-	bar.name = p_name
-	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.custom_minimum_size = Vector2(0.0, 16.0)
-	bar.show_percentage = false
-	bar.max_value = 100.0
-	bar.value = 100.0
-	bar.add_theme_stylebox_override("background", InventoryVisualFactory.get_bar_frame_style())
-	bar.add_theme_stylebox_override("fill", InventoryVisualFactory.get_bar_fill_style(fill_color))
-	
-	var overlay_hbox: HBoxContainer = HBoxContainer.new()
-	overlay_hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	overlay_hbox.add_theme_constant_override("separation", 2)
-	overlay_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(overlay_hbox)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = "%sRow" % p_name
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 3)
 	
 	var icon_rect: TextureRect = null
 	if with_icon:
@@ -458,22 +437,45 @@ static func _build_vital_bar(p_name: String, fill_color: Color, with_icon: bool)
 		icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon_rect.custom_minimum_size = Vector2(11.0, 11.0)
+		icon_rect.custom_minimum_size = Vector2(12.0, 12.0)
 		icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		overlay_hbox.add_child(icon_rect)
+		row.add_child(icon_rect)
+	else:
+		var hp_tag: Label = Label.new()
+		hp_tag.text = "HP"
+		hp_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		hp_tag.add_theme_font_size_override("font_size", 8)
+		hp_tag.add_theme_color_override("font_color", InventoryVisualFactory.BAR_HP.lightened(0.25))
+		hp_tag.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+		hp_tag.add_theme_constant_override("outline_size", 2)
+		hp_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(hp_tag)
+	
+	var bar: ProgressBar = ProgressBar.new()
+	bar.name = p_name
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.custom_minimum_size = Vector2(0.0, 14.0)
+	bar.show_percentage = false
+	bar.max_value = 100.0
+	bar.value = 100.0
+	bar.add_theme_stylebox_override("background", InventoryVisualFactory.get_bar_frame_style())
+	bar.add_theme_stylebox_override("fill", InventoryVisualFactory.get_bar_fill_style(fill_color))
+	row.add_child(bar)
 	
 	var lbl: Label = Label.new()
 	lbl.text = "100/100"
+	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.clip_text = true
 	lbl.add_theme_font_size_override("font_size", 8)
 	lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_PRIMARY)
 	lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
 	lbl.add_theme_constant_override("outline_size", 2)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay_hbox.add_child(lbl)
+	bar.add_child(lbl)
 	
-	return {"bar": bar, "label": lbl, "icon": icon_rect}
+	return {"container": row, "bar": bar, "label": lbl, "icon": icon_rect}
 
 static func _add_stat_chip(parent: HBoxContainer, stat_key: String, default_text: String, txt_color: Color) -> Label:
 	var pair: HBoxContainer = HBoxContainer.new()
@@ -502,7 +504,7 @@ static func _build_icon_tab_button(p_name: String, icon_key: String, caption: St
 	btn.text = ""
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(0.0, 36.0)
+	btn.custom_minimum_size = Vector2(0.0, 34.0)
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	
 	var vbox: VBoxContainer = VBoxContainer.new()

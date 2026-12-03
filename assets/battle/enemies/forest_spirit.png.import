@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bwg6b17nos234"
-path="res://.godot/imported/test_locate.png-98e63b28ef1361c5017160be266d68d8.ctex"
+uid="uid://bxtr7bl88es12"
+path="res://.godot/imported/forest_spirit.png-93109a82807f7db369ca164c51949c80.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/locations/test_locate.png"
-dest_files=["res://.godot/imported/test_locate.png-98e63b28ef1361c5017160be266d68d8.ctex"]
+source_file="res://assets/battle/enemies/forest_spirit.png"
+dest_files=["res://.godot/imported/forest_spirit.png-93109a82807f7db369ca164c51949c80.ctex"]
 
 [params]
 

@@ -14,6 +14,7 @@ extends Resource
 
 ## Визуальные настройки врага
 @export var sprite_color: Color = Color(0.85, 0.25, 0.25, 1.0)
+@export var battle_sprite: Texture2D = null
 
 @export_group("Уязвимости и сопротивления (Задел)")
 ## Список категорий атак (AttackData.AttackCategory), к которым у противника уязвимость
@@ -76,6 +77,7 @@ func clone() -> EnemyData:
 	copy.current_resolve = current_resolve
 	copy.resolve_per_vow = resolve_per_vow
 	copy.sprite_color = sprite_color
+	copy.battle_sprite = battle_sprite
 	copy.vulnerable_attack_categories = vulnerable_attack_categories.duplicate()
 	copy.resistant_attack_categories = resistant_attack_categories.duplicate()
 	copy.vulnerable_runes = vulnerable_runes.duplicate()
