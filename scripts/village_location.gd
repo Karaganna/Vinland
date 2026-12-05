@@ -27,22 +27,22 @@ const SHADOW_MAX_ALPHA: float = 0.42
 
 @export_group("Ground Tone Shader")
 ## Насыщенность фона земли (ниже — спокойнее и глубже фон)
-@export_range(0.0, 2.0, 0.01) var ground_saturation: float = 0.72:
+@export_range(0.0, 2.0, 0.01) var ground_saturation: float = 0.85:
 	set(value):
 		ground_saturation = value
 		_update_ground_tone_uniforms()
 ## Контраст фона земли (ниже — тёмные пятна грязи не спорят с контурами зданий)
-@export_range(0.0, 2.0, 0.01) var ground_contrast: float = 0.82:
+@export_range(0.0, 2.0, 0.01) var ground_contrast: float = 0.88:
 	set(value):
 		ground_contrast = value
 		_update_ground_tone_uniforms()
 ## Яркость фона земли
-@export_range(0.0, 2.0, 0.01) var ground_brightness: float = 0.94:
+@export_range(0.0, 2.0, 0.01) var ground_brightness: float = 1.06:
 	set(value):
 		ground_brightness = value
 		_update_ground_tone_uniforms()
-## Холодный сланцево-синий оттенок для отделения земли от тёплых зданий и персонажа
-@export var ground_tint_color: Color = Color(0.84, 0.90, 1.0, 1.0):
+## Мягкий холодный оттенок для отделения земли от тёплых зданий и персонажа
+@export var ground_tint_color: Color = Color(0.92, 0.94, 1.0, 1.0):
 	set(value):
 		ground_tint_color = value
 		_update_ground_tone_uniforms()
@@ -59,6 +59,8 @@ var player: Player = null
 var _inventory_overlay: InventoryMenuOverlay = null
 var _scene_enter_grace_until_msec: int = 0
 var _ground_shader_material: ShaderMaterial = null
+var _splat_shader_material: ShaderMaterial = null
+var _pier_shader_material: ShaderMaterial = null
 var _contact_shadow_texture: ImageTexture = null
 var _ambient_modulate: CanvasModulate = null
 
@@ -78,14 +80,21 @@ func _ready() -> void:
 	if enable_random_encounters:
 		_setup_village_battle_zone()
 	_setup_player_and_camera()
+	_setup_village_npcs()
 	_setup_contact_shadows()
 	_setup_village_lighting()
 	_handle_return_from_battle()
 	_setup_inventory_overlay()
 
 func _has_map_background() -> bool:
+	var splat_rect: ColorRect = get_node_or_null("GroundLayer/GroundSplatRect") as ColorRect
+	if splat_rect != null and splat_rect.visible:
+		return true
+	var tile_map: TileMapLayer = get_node_or_null("GroundLayer/GroundTileMap") as TileMapLayer
+	if tile_map != null and tile_map.visible and tile_map.tile_set != null:
+		return true
 	var sprite: Sprite2D = get_node_or_null("GroundLayer/MapBackground") as Sprite2D
-	return sprite != null and sprite.texture != null
+	return sprite != null and sprite.visible and sprite.texture != null
 
 func _transform_control_rect(ctrl: Control, xform: Transform2D) -> Rect2:
 	var p0: Vector2 = xform * Vector2.ZERO
@@ -100,8 +109,14 @@ func _get_sprite_local_size(sprite: Sprite2D) -> Vector2:
 	return Vector2.ZERO
 
 func _get_local_map_bounds() -> Rect2:
+	var splat_rect: ColorRect = get_node_or_null("GroundLayer/GroundSplatRect") as ColorRect
+	if splat_rect != null and splat_rect.visible:
+		return Rect2(0.0, 0.0, VILLAGE_WIDTH, VILLAGE_HEIGHT)
+	var tile_map: TileMapLayer = get_node_or_null("GroundLayer/GroundTileMap") as TileMapLayer
+	if tile_map != null and tile_map.visible and tile_map.tile_set != null:
+		return Rect2(0.0, 0.0, VILLAGE_WIDTH, VILLAGE_HEIGHT)
 	var map_sprite: Sprite2D = get_node_or_null("GroundLayer/MapBackground") as Sprite2D
-	if map_sprite != null and map_sprite.texture != null:
+	if map_sprite != null and map_sprite.visible and map_sprite.texture != null:
 		var tex_size: Vector2 = _get_sprite_local_size(map_sprite)
 		var origin: Vector2 = (-tex_size / 2.0 if map_sprite.centered else Vector2.ZERO) + map_sprite.offset
 		var xform: Transform2D = map_sprite.get_transform()
@@ -118,8 +133,20 @@ func _get_local_map_bounds() -> Rect2:
 	return Rect2(0.0, 0.0, VILLAGE_WIDTH, VILLAGE_HEIGHT)
 
 func _get_global_map_bounds() -> Rect2:
+	var splat_rect: ColorRect = get_node_or_null("GroundLayer/GroundSplatRect") as ColorRect
+	if splat_rect != null and splat_rect.visible:
+		var root_xform_splat: Transform2D = get_global_transform()
+		var sp0: Vector2 = root_xform_splat * Vector2.ZERO
+		var sp1: Vector2 = root_xform_splat * Vector2(VILLAGE_WIDTH, VILLAGE_HEIGHT)
+		return Rect2(sp0.min(sp1), (sp1 - sp0).abs())
+	var tile_map: TileMapLayer = get_node_or_null("GroundLayer/GroundTileMap") as TileMapLayer
+	if tile_map != null and tile_map.visible and tile_map.tile_set != null:
+		var root_xform_tile: Transform2D = get_global_transform()
+		var tp0: Vector2 = root_xform_tile * Vector2.ZERO
+		var tp1: Vector2 = root_xform_tile * Vector2(VILLAGE_WIDTH, VILLAGE_HEIGHT)
+		return Rect2(tp0.min(tp1), (tp1 - tp0).abs())
 	var map_sprite: Sprite2D = get_node_or_null("GroundLayer/MapBackground") as Sprite2D
-	if map_sprite != null and map_sprite.texture != null:
+	if map_sprite != null and map_sprite.visible and map_sprite.texture != null:
 		var tex_size: Vector2 = _get_sprite_local_size(map_sprite)
 		var origin: Vector2 = (-tex_size / 2.0 if map_sprite.centered else Vector2.ZERO) + map_sprite.offset
 		var xform: Transform2D = map_sprite.get_global_transform()
@@ -286,6 +313,113 @@ func _setup_player_and_camera() -> void:
 		player.global_position = default_spawn_position
 		player.set_facing_direction("down")
 
+func _setup_village_npcs() -> void:
+	var y_sort_root: Node2D = get_node_or_null("YSortWorld") as Node2D
+	var host_parent: Node2D = y_sort_root if y_sort_root != null else self
+	var npcs_container: Node2D = host_parent.get_node_or_null("NPCs") as Node2D
+	if npcs_container == null:
+		npcs_container = Node2D.new()
+		npcs_container.name = "NPCs"
+		npcs_container.y_sort_enabled = true
+		host_parent.add_child(npcs_container)
+	
+	_spawn_village_npc(
+		npcs_container,
+		"NpcEinar",
+		"village_einar",
+		"Эйнар",
+		"einar",
+		Vector2(760.0, 382.0),
+		false,
+		[
+			"Проверь клинки и щиты, прежде чем соваться за частокол. Хорошее снаряжение в походе спасает чаще удачи.",
+			"Если захочешь размять руки и отработать хват — загляни к тренировочному двору или проверь инвентарь по клавише I."
+		],
+		[
+			"Топор наточен, ремни подтянуты. Когда будешь готов выступать — я прикрою твой фланг."
+		]
+	)
+	
+	_spawn_village_npc(
+		npcs_container,
+		"NpcIngrid",
+		"village_ingrid",
+		"Ингрид",
+		"ingrid",
+		Vector2(1128.0, 368.0),
+		true,
+		[
+			"Я только что вернулась с северной тропы. За частоколом тихо, но на снегу у леса остались свежие следы.",
+			"Держи глаза открытыми, если пойдёшь дальше деревни — зимний туман легко скрывает засаду."
+		],
+		[
+			"Пока на севере спокойно. Если замечу движение у опушки — сразу подам знак."
+		]
+	)
+	
+	_spawn_village_npc(
+		npcs_container,
+		"NpcSigrun",
+		"village_sigrun",
+		"Сигрун",
+		"sigrun",
+		Vector2(1008.0, 526.0),
+		true,
+		[
+			"Подойди ближе к костру, мороз сегодня кусается. Я уже собрала целебные травы и перевязки для всего отряда.",
+			"Не забывай проверять запас настоев и состояние спутников перед боем — раненый воин долго не выстоит."
+		],
+		[
+			"Отвар ещё горячий. Если кому-то из отряда понадобится помощь, возвращайтесь к очагу."
+		]
+	)
+	
+	_spawn_village_npc(
+		npcs_container,
+		"NpcBjorn",
+		"village_bjorn",
+		"Бьёрн",
+		"bjorn",
+		Vector2(1012.0, 816.0),
+		false,
+		[
+			"Драккар почти готов к выходу: паруса проверены, вёсла на местах, а ветер дует ровно от берега.",
+			"Как только уладишь дела в деревне и соберёшь отряд, скажи слово — и мы отвяжем канаты."
+		],
+		[
+			"Корпус крепкий, вода чистая. Команда на пирсе ждёт твоего приказа к отплытию."
+		]
+	)
+
+func _spawn_village_npc(
+	parent_node: Node2D,
+	node_name: String,
+	p_npc_id: String,
+	p_npc_name: String,
+	p_companion_id: String,
+	p_position: Vector2,
+	p_flip_h: bool,
+	p_dialogue_lines: Array[String],
+	p_repeat_lines: Array[String]
+) -> NPC:
+	var existing: NPC = parent_node.get_node_or_null(node_name) as NPC
+	if existing != null:
+		return existing
+	
+	var npc: NPC = NPC.new()
+	npc.name = node_name
+	npc.npc_id = p_npc_id
+	npc.npc_name = p_npc_name
+	npc.placeholder_companion_id = p_companion_id
+	npc.position = Vector2(float(roundi(p_position.x)), float(roundi(p_position.y)))
+	npc.flip_h = p_flip_h
+	npc.face_player_on_interact = true
+	npc.target_visual_height = 54.0
+	npc.dialogue_lines = p_dialogue_lines
+	npc.repeat_dialogue_lines = p_repeat_lines
+	parent_node.add_child(npc)
+	return npc
+
 func _handle_return_from_battle() -> void:
 	if GameManager.has_return_position:
 		var return_data: Dictionary = GameManager.consume_return_position()
@@ -324,26 +458,60 @@ func _setup_village_battle_zone() -> void:
 	add_child(zone)
 
 func _apply_ground_tone_shader() -> void:
+	var splat_rect: ColorRect = get_node_or_null("GroundLayer/GroundSplatRect") as ColorRect
+	var ground_tile_map: TileMapLayer = get_node_or_null("GroundLayer/GroundTileMap") as TileMapLayer
+	var decor_tile_map: TileMapLayer = get_node_or_null("GroundLayer/GroundDecorTileMap") as TileMapLayer
 	var map_sprite: Sprite2D = get_node_or_null("GroundLayer/MapBackground") as Sprite2D
-	if map_sprite == null:
-		return
-	if not ResourceLoader.exists(GROUND_TONE_SHADER_PATH):
-		return
-	var shader: Shader = load(GROUND_TONE_SHADER_PATH) as Shader
-	if shader == null:
-		return
-	_ground_shader_material = ShaderMaterial.new()
-	_ground_shader_material.shader = shader
+	var pier_sprite: Sprite2D = get_node_or_null("GroundLayer/PierPlanks") as Sprite2D
+	if pier_sprite == null:
+		pier_sprite = get_node_or_null("GroundLayer/WoodenPier") as Sprite2D
+
+	if splat_rect != null and splat_rect.material is ShaderMaterial:
+		var splat_mat: ShaderMaterial = (splat_rect.material as ShaderMaterial).duplicate() as ShaderMaterial
+		splat_rect.material = splat_mat
+		_splat_shader_material = splat_mat
+
+	if ground_tile_map != null or decor_tile_map != null or map_sprite != null or pier_sprite != null:
+		if ResourceLoader.exists(GROUND_TONE_SHADER_PATH):
+			var shader: Shader = load(GROUND_TONE_SHADER_PATH) as Shader
+			if shader != null:
+				_ground_shader_material = ShaderMaterial.new()
+				_ground_shader_material.shader = shader
+				if ground_tile_map != null:
+					ground_tile_map.material = _ground_shader_material
+				if decor_tile_map != null:
+					decor_tile_map.material = _ground_shader_material
+				if map_sprite != null:
+					map_sprite.material = _ground_shader_material
+				if pier_sprite != null:
+					_pier_shader_material = ShaderMaterial.new()
+					_pier_shader_material.shader = shader
+					pier_sprite.material = _pier_shader_material
+
 	_update_ground_tone_uniforms()
-	map_sprite.material = _ground_shader_material
 
 func _update_ground_tone_uniforms() -> void:
-	if _ground_shader_material == null:
-		return
-	_ground_shader_material.set_shader_parameter("saturation", ground_saturation)
-	_ground_shader_material.set_shader_parameter("contrast", ground_contrast)
-	_ground_shader_material.set_shader_parameter("brightness", ground_brightness)
-	_ground_shader_material.set_shader_parameter("tint_color", ground_tint_color)
+	if _splat_shader_material != null:
+		_splat_shader_material.set_shader_parameter("ground_saturation", ground_saturation)
+		_splat_shader_material.set_shader_parameter("ground_contrast", ground_contrast)
+		_splat_shader_material.set_shader_parameter("ground_brightness", ground_brightness)
+		_splat_shader_material.set_shader_parameter("ground_tint", ground_tint_color)
+	if _ground_shader_material != null:
+		_ground_shader_material.set_shader_parameter("saturation", ground_saturation)
+		_ground_shader_material.set_shader_parameter("contrast", ground_contrast)
+		_ground_shader_material.set_shader_parameter("brightness", ground_brightness)
+		_ground_shader_material.set_shader_parameter("tint_color", ground_tint_color)
+	if _pier_shader_material != null:
+		_pier_shader_material.set_shader_parameter("saturation", clampf(ground_saturation * 0.87, 0.0, 2.0))
+		_pier_shader_material.set_shader_parameter("contrast", clampf(ground_contrast * 0.98, 0.0, 2.0))
+		_pier_shader_material.set_shader_parameter("brightness", clampf(ground_brightness * 0.76, 0.0, 2.0))
+		var pier_tint: Color = Color(
+			ground_tint_color.r * 0.85,
+			ground_tint_color.g * 0.90,
+			minf(1.0, ground_tint_color.b * 0.96),
+			ground_tint_color.a
+		)
+		_pier_shader_material.set_shader_parameter("tint_color", pier_tint)
 
 func _create_pixel_shadow_texture() -> ImageTexture:
 	if _contact_shadow_texture != null:
