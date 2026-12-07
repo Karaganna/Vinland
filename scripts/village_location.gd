@@ -202,6 +202,18 @@ func _setup_boundaries() -> void:
 		bounds.add_child(col)
 
 func _setup_return_to_house_zone() -> void:
+	var triggers_root: Node = get_node_or_null("Triggers")
+	var has_scene_door_house: bool = false
+	if triggers_root != null:
+		for child: Node in triggers_root.get_children():
+			if child is SceneDoorTrigger:
+				var scene_door: SceneDoorTrigger = child as SceneDoorTrigger
+				scene_door.grace_seconds = maxf(scene_door.grace_seconds, door_entry_grace_seconds)
+				if scene_door.name == "HouseDoorTrigger":
+					has_scene_door_house = true
+	if has_scene_door_house:
+		return
+
 	var door_trigger: InteractableObject = get_node_or_null("Triggers/HouseDoorTrigger") as InteractableObject
 	if door_trigger == null:
 		door_trigger = get_node_or_null("Interactable_return_home_door") as InteractableObject
@@ -214,29 +226,23 @@ func _setup_return_to_house_zone() -> void:
 		return
 	
 	# Программный фолбэк, если сцена собрана без узлов Triggers
-	var door_pos: Vector2 = Vector2(340.0, 330.0)
-	var door_sz: Vector2 = Vector2(36.0, 14.0)
-	var triggers_root: Node = get_node_or_null("Triggers")
 	var target_parent: Node = triggers_root if triggers_root != null else self
-	var fallback_trigger: InteractableObject = InteractableObject.create_interactable(
-		"return_home_door",
-		"Вход в дом",
-		door_pos,
-		door_sz,
-		[],
-		"[E] Войти в дом"
-	)
-	fallback_trigger.trigger_on_enter = true
-	fallback_trigger.show_prompt_hint = false
-	fallback_trigger.interacted.connect(_on_return_home_triggered)
-	target_parent.add_child(fallback_trigger)
+	var fallback_door: SceneDoorTrigger = SceneDoorTrigger.new()
+	fallback_door.name = "HouseDoorTrigger"
+	fallback_door.position = Vector2(340.0, 330.0)
+	fallback_door.trigger_size = Vector2(36.0, 14.0)
+	fallback_door.target_scene_path = GameManager.overworld_scene_path
+	fallback_door.is_exit_to_village = false
+	fallback_door.custom_return_village_pos = default_spawn_position
+	fallback_door.grace_seconds = door_entry_grace_seconds
+	target_parent.add_child(fallback_door)
 
 func _on_return_home_triggered(p: Player, _id: String) -> void:
 	if Time.get_ticks_msec() < _scene_enter_grace_until_msec:
 		return
 	if p != null and p.is_locked:
 		return
-	GameManager.transition_to_home(Vector2(640.0, 600.0))
+	GameManager.enter_building(GameManager.overworld_scene_path, default_spawn_position)
 
 ## Настраивает или обновляет видимость/активность тестовой боевой зоны на свободной площади
 func _setup_temp_test_battle_zone() -> void:
@@ -309,7 +315,7 @@ func _setup_player_and_camera() -> void:
 	camera.limit_bottom = int(ceil(global_bounds.end.y))
 	camera.editor_draw_limits = true
 	
-	if not player.restored_position_on_ready and not GameManager.has_saved_player_position and not GameManager.has_return_position:
+	if not player.restored_position_on_ready and not GameManager.has_return_position and not GameManager.has_village_return_position and not GameManager.has_saved_player_position:
 		player.global_position = default_spawn_position
 		player.set_facing_direction("down")
 
@@ -421,20 +427,31 @@ func _spawn_village_npc(
 	return npc
 
 func _handle_return_from_battle() -> void:
+	# Приоритет 1: возврат из боя (прямой или уже применённый в Player._ready())
 	if GameManager.has_return_position:
 		var return_data: Dictionary = GameManager.consume_return_position()
 		if bool(return_data.get("valid", false)) and player != null:
 			if return_data.has("position") and return_data["position"] is Vector2:
 				player.global_position = return_data["position"] as Vector2
-			player.is_locked = false
+			player.unlock_movement()
+	elif player != null and player.restored_position_on_ready:
+		player.unlock_movement()
+	# Приоритет 2: возврат из любого здания к двери того дома, из которого вышел игрок
+	elif GameManager.has_village_return_position:
+		var village_return: Dictionary = GameManager.consume_village_return_position()
+		if bool(village_return.get("valid", false)) and player != null:
+			if village_return.has("position") and village_return["position"] is Vector2:
+				player.global_position = village_return["position"] as Vector2
+			player.unlock_movement()
+			player.set_facing_direction("down")
+		GameManager.clear_saved_player_position()
+	# Приоритет 3: совместимый возврат по saved_player_position
 	elif GameManager.has_saved_player_position:
 		if player != null:
 			player.global_position = GameManager.saved_player_position
 			player.unlock_movement()
 			player.set_facing_direction("down")
 		GameManager.clear_saved_player_position()
-	elif player != null and player.restored_position_on_ready:
-		player.is_locked = false
 
 func _setup_inventory_overlay() -> void:
 	_inventory_overlay = get_node_or_null("InventoryMenuOverlay") as InventoryMenuOverlay

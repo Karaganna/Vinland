@@ -94,6 +94,7 @@ func enter() -> void:
 		_context.ui.hide_sub_menu()
 		_context.ui.clear_telegraph_banner()
 		_context.ui.set_action_menu_visible(false)
+		_context.ui.reset_visual_effects(true)
 	
 	_refresh_ui()
 	

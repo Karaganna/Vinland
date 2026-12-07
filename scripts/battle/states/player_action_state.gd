@@ -4,6 +4,8 @@ extends BaseBattleState
 
 ## Выполнение действия активного бойца игрока (атака, навык, стойка, блок, предмет, ульта и QTE)
 var _waiting_for_qte: bool = false
+var _is_active: bool = false
+var _sequence_token: int = 0
 
 func get_state_id() -> StringName:
 	return &"player_action"
@@ -12,6 +14,8 @@ func enter() -> void:
 	if _context == null:
 		return
 	
+	_is_active = true
+	_sequence_token += 1
 	_waiting_for_qte = false
 	var actor: Combatant = _context.get_active_player()
 	if actor == null:
@@ -88,13 +92,18 @@ func enter() -> void:
 		return
 	
 	if _is_ally_or_self_skill(skill):
-		_resolve_support_or_self_skill(actor, skill, 1.0, "")
+		var token: int = _sequence_token
+		await _resolve_support_or_self_skill(actor, skill, 1.0, "")
+		if not _is_active or token != _sequence_token:
+			return
 		_advance_after_action()
 		return
 	
 	_resolve_offensive_action(1.0, "", false, 0)
 
 func exit() -> void:
+	_is_active = false
+	_sequence_token += 1
 	_waiting_for_qte = false
 	if _context != null:
 		_context.clear_pending_player_action()
@@ -128,7 +137,10 @@ func on_qte_completed(accuracy: float, success_tier: String) -> void:
 			ally_w.restore_resource(BattleTypes.ResourceType.TENSION, 8)
 	
 	if _is_ally_or_self_skill(skill):
-		_resolve_support_or_self_skill(actor, skill, mult, tier_label, ham_delta)
+		var token: int = _sequence_token
+		await _resolve_support_or_self_skill(actor, skill, mult, tier_label, ham_delta)
+		if not _is_active or token != _sequence_token:
+			return
 		_advance_after_action()
 		return
 	
@@ -161,9 +173,10 @@ func _resolve_consumable_action(actor: Combatant, item: ConsumableItemData) -> v
 	else:
 		logs.append("%s применяет «%s» на %s." % [actor.display_name, item.display_name, target.display_name])
 	
+	var healed_amount: int = 0
 	if item.heal_hp > 0:
-		var healed: int = target.heal_hp(item.heal_hp, true)
-		logs.append("+%d HP." % healed)
+		healed_amount = target.heal_hp(item.heal_hp, true)
+		logs.append("+%d HP." % healed_amount)
 	
 	if item.restore_resource_amount > 0:
 		var restored: int = target.restore_resource(item.restore_resource_type, item.restore_resource_amount)
@@ -180,6 +193,15 @@ func _resolve_consumable_action(actor: Combatant, item: ConsumableItemData) -> v
 	
 	_refresh_ui()
 	_emit_log(" ".join(logs))
+	if _context.ui != null and healed_amount > 0:
+		var target_idx: int = maxi(0, _context.player_party.find(target))
+		_context.ui.play_battle_sfx("heal")
+		_context.ui.spawn_floating_text(_context.ui.get_party_impact_pos(target_idx), "+%d" % healed_amount, "heal")
+		if is_inside_tree():
+			var token: int = _sequence_token
+			await get_tree().create_timer(0.24).timeout
+			if not _is_active or token != _sequence_token:
+				return
 	_advance_after_action()
 
 func _resolve_support_or_self_skill(
@@ -210,6 +232,9 @@ func _resolve_support_or_self_skill(
 	else:
 		recipients.append(actor)
 	
+	var feedback_events: Array[Dictionary] = []
+	var has_heal_sfx: bool = false
+	
 	# Оружейные стойки (COVER_ALLY, PARRY_STANCE, INTERCEPT_MELEE) без активации базового Блока
 	if skill.enters_stance:
 		var protected_id: String = ""
@@ -226,6 +251,12 @@ func _resolve_support_or_self_skill(
 			0,
 			protected_id
 		)
+		var actor_idx: int = maxi(0, _context.player_party.find(actor))
+		feedback_events.append({
+			"party_idx": actor_idx,
+			"text": BattleTypes.get_status_display_name(skill.stance_status).to_upper(),
+			"style": "status"
+		})
 		if not protected_id.is_empty() and _context.pending_target != null:
 			logs.append("Прикрывает союзника: %s." % _context.pending_target.display_name)
 		else:
@@ -241,6 +272,11 @@ func _resolve_support_or_self_skill(
 				actor.runtime_id,
 				ward_mag
 			)
+			feedback_events.append({
+				"party_idx": maxi(0, _context.player_party.find(ally)),
+				"text": "ЗАЩИТА -%d%%" % roundi(ward_mag * 100.0),
+				"style": "block"
+			})
 		logs.append("Защита отряда -%d%% вх. урона (%d х.)." % [roundi(ward_mag * 100.0), skill.ally_ward_duration_turns])
 	
 	# Исцеление, воскрешение павшего и поглощающий барьер
@@ -249,12 +285,26 @@ func _resolve_support_or_self_skill(
 		for rec: Combatant in recipients:
 			var revived_val: int = rec.revive_hp(revive_amt)
 			logs.append("%s возвращается в строй (+%d HP)!" % [rec.display_name, revived_val])
+			if revived_val > 0:
+				has_heal_sfx = true
+				feedback_events.append({
+					"party_idx": maxi(0, _context.player_party.find(rec)),
+					"text": "+%d" % revived_val,
+					"style": "heal"
+				})
 	elif skill.is_rage_to_heal():
 		var conv: Dictionary = actor.resources.convert_rage_to_heal(skill.rage_to_heal_ratio)
 		var rage_spent: int = int(conv.get("rage_spent", 0))
 		var total_heal: int = roundi(float(int(conv.get("heal_amount", 0)) + skill.base_heal_amount) * qte_scale)
 		var healed: int = actor.heal_hp(total_heal, false, false)
 		logs.append("Сожжено %d Ярости → +%d HP." % [rage_spent, healed])
+		if healed > 0:
+			has_heal_sfx = true
+			feedback_events.append({
+				"party_idx": maxi(0, _context.player_party.find(actor)),
+				"text": "+%d" % healed,
+				"style": "heal"
+			})
 	elif skill.base_heal_amount > 0 and qte_mult > 0.0:
 		var berkana_mult: float = 1.25 if actor.has_rune_seal(&"seal_berkana") else 1.0
 		var scaled_heal: int = maxi(1, roundi(float(skill.base_heal_amount) * qte_scale * ham_scale * berkana_mult))
@@ -262,11 +312,23 @@ func _resolve_support_or_self_skill(
 			var is_ext: bool = rec != actor
 			var healed: int = rec.heal_hp(scaled_heal, is_ext, true)
 			logs.append("%s: +%d HP." % [rec.display_name, healed])
+			if healed > 0:
+				has_heal_sfx = true
+				feedback_events.append({
+					"party_idx": maxi(0, _context.player_party.find(rec)),
+					"text": "+%d" % healed,
+					"style": "heal"
+				})
 	
 	# Печать Гебо: поддержка и стойки ГГ дополнительно дают отряду Барьер (+12)
 	if actor.has_rune_seal(&"seal_gebo") and qte_mult > 0.0:
 		for ally_g: Combatant in _context.get_alive_players():
 			ally_g.apply_status(BattleTypes.StatusType.SHIELD_BARRIER, 2, actor.runtime_id, 1.0, false, 1, false, 12)
+			feedback_events.append({
+				"party_idx": maxi(0, _context.player_party.find(ally_g)),
+				"text": "+12 БАРЬЕР",
+				"style": "block"
+			})
 		logs.append("[Печать Гебо: +12 Барьера отряду]")
 	
 	if skill.shield_barrier_amount > 0 and qte_mult > 0.0:
@@ -282,12 +344,22 @@ func _resolve_support_or_self_skill(
 				false,
 				barrier_val
 			)
+			feedback_events.append({
+				"party_idx": maxi(0, _context.player_party.find(rec)),
+				"text": "+%d БАРЬЕР" % barrier_val,
+				"style": "block"
+			})
 		logs.append("Барьер +%d прочности." % barrier_val)
 	
 	if skill.applies_status and qte_mult > 0.0:
 		if skill.status_to_apply == BattleTypes.StatusType.TAUNT:
 			actor.apply_status(BattleTypes.StatusType.TAUNT, skill.status_duration_turns, actor.runtime_id)
 			logs.append("Наложен эффект: Провокация.")
+			feedback_events.append({
+				"party_idx": maxi(0, _context.player_party.find(actor)),
+				"text": "ПРОВОКАЦИЯ",
+				"style": "status"
+			})
 		else:
 			for rec: Combatant in recipients:
 				rec.apply_status(
@@ -299,11 +371,32 @@ func _resolve_support_or_self_skill(
 					skill.status_stacks_to_apply,
 					skill.status_is_permanent
 				)
+				feedback_events.append({
+					"party_idx": maxi(0, _context.player_party.find(rec)),
+					"text": BattleTypes.get_status_display_name(skill.status_to_apply).to_upper(),
+					"style": "status"
+				})
 			logs.append("Наложен эффект: %s." % BattleTypes.get_status_display_name(skill.status_to_apply))
 	
 	actor.restore_resource(BattleTypes.ResourceType.TENSION, 10)
 	_refresh_ui()
 	_emit_log(" ".join(logs))
+	if _context.ui != null and not feedback_events.is_empty():
+		_context.ui.play_battle_sfx("heal" if has_heal_sfx else "block")
+		for ev_i: int in range(feedback_events.size()):
+			var fev: Dictionary = feedback_events[ev_i]
+			var p_idx: int = int(fev.get("party_idx", 0))
+			var y_off: float = float((ev_i % 2) * -10)
+			_context.ui.spawn_floating_text(
+				_context.ui.get_party_impact_pos(p_idx) + Vector2(0.0, y_off),
+				str(fev.get("text", "")),
+				str(fev.get("style", "heal"))
+			)
+		if is_inside_tree():
+			var token: int = _sequence_token
+			await get_tree().create_timer(0.24).timeout
+			if not _is_active or token != _sequence_token:
+				return
 
 func _resolve_offensive_action(
 	qte_mult: float,
@@ -316,6 +409,8 @@ func _resolve_offensive_action(
 	if actor == null or skill == null:
 		_advance_after_action()
 		return
+	var attacker_idx: int = maxi(0, _context.player_party.find(actor))
+	var token: int = _sequence_token
 	
 	var targets: Array[Combatant] = []
 	if skill.target_side == BattleTypes.TargetSide.ALL_ENEMIES:
@@ -342,13 +437,18 @@ func _resolve_offensive_action(
 		var series_max: int = int(_context.last_qte_metadata.get("series_max", hits))
 		if series_hits <= 0:
 			var fail_ham: String = " [Хамингья %+d]" % ham_delta if ham_delta != 0 else ""
-			_refresh_ui()
 			_emit_log("%s срывает серию «%s» на первом ударе (0/%d)!%s" % [
 				actor.display_name,
 				skill.skill_name,
 				series_max,
 				fail_ham
 			])
+			if _context.ui != null:
+				var miss_events: Array[Dictionary] = [{"target_index": 0, "missed": true}]
+				await _context.ui.play_attack_impact(attacker_idx, true, [0], miss_events, Callable(self, "_refresh_ui"))
+				if not _is_active or token != _sequence_token:
+					return
+			_refresh_ui()
 			_advance_after_action()
 			return
 		hits = series_hits
@@ -365,7 +465,12 @@ func _resolve_offensive_action(
 		qte_prefix += "[Хамингья %+d] " % ham_delta
 	
 	var dealt_any_damage: bool = false
+	var target_indices: Array[int] = []
+	var damage_events: Array[Dictionary] = []
 	for target: Combatant in targets:
+		var target_idx: int = maxi(0, _context.enemy_party.find(target))
+		if not target_indices.has(target_idx):
+			target_indices.append(target_idx)
 		var part: EnemyPartState = _context.pending_target_part if targets.size() == 1 else null
 		var total_actual_dmg: int = 0
 		var total_absorbed: int = 0
@@ -375,6 +480,7 @@ func _resolve_offensive_action(
 		var broke_part_now: bool = false
 		var triggered_stagger_now: bool = false
 		var hits_executed: int = 0
+		var target_events: Array[Dictionary] = []
 		
 		for _hit_idx: int in range(hits):
 			if not target.is_alive():
@@ -394,26 +500,45 @@ func _resolve_offensive_action(
 			)
 			if bool(calc.get("missed_by_blind", false)):
 				any_blind_miss = true
+				target_events.append({"target_index": target_idx, "missed": true})
 				continue
 			var dmg: int = int(calc.get("final_damage", 0))
 			var take_res: Dictionary = target.take_damage(dmg, part)
 			var actual_dmg: int = int(take_res.get("damage_taken", 0))
-			total_absorbed += int(take_res.get("absorbed_by_barrier", 0))
+			var hit_absorbed: int = int(take_res.get("absorbed_by_barrier", 0))
+			var hit_crit: bool = bool(calc.get("is_crit", false))
+			var hit_guard_broken: bool = bool(calc.get("guard_broken", false))
+			total_absorbed += hit_absorbed
 			hits_executed += 1
 			total_actual_dmg += actual_dmg
 			if actual_dmg > 0:
 				dealt_any_damage = true
-			if bool(calc.get("is_crit", false)):
+			if hit_crit:
 				any_crit = true
-			if bool(calc.get("guard_broken", false)):
+			if hit_guard_broken:
 				any_guard_broken = true
 			if bool(take_res.get("part_broken", false)):
 				broke_part_now = true
 			if bool(take_res.get("triggered_stagger", false)):
 				triggered_stagger_now = true
+			var is_heavy: bool = actual_dmg >= maxi(28, roundi(float(target.max_hp) * 0.25))
+			target_events.append({
+				"target_index": target_idx,
+				"damage": actual_dmg,
+				"is_crit": hit_crit,
+				"missed": false,
+				"is_blocked": bool(calc.get("was_blocked", false)),
+				"block_ratio": float(calc.get("block_ratio", 0.0)),
+				"guard_broken": hit_guard_broken,
+				"absorbed": hit_absorbed,
+				"heavy_hit": is_heavy,
+				"status_type": -1,
+				"status_text": ""
+			})
 		
 		if hits_executed == 0 and any_blind_miss:
 			msg_parts.append("%s%s промахивается по %s из-за ослепления!" % [qte_prefix, actor.display_name, target.display_name])
+			damage_events.append_array(target_events)
 			continue
 		
 		var part_suffix: String = " (%s)" % part.data.part_name if part != null and part.data != null else ""
@@ -434,17 +559,24 @@ func _resolve_offensive_action(
 			absorb_tag
 		])
 		
+		var applied_status_type: int = -1
+		var applied_status_text: String = ""
 		if broke_part_now:
 			if part != null and part.data != null and not part.data.break_message.is_empty():
 				msg_parts.append(part.data.break_message)
 			elif triggered_stagger_now:
 				msg_parts.append("%s получает ОШЕЛОМЛЕНИЕ!" % target.display_name)
+			if triggered_stagger_now:
+				applied_status_type = int(BattleTypes.StatusType.STAGGER)
+				applied_status_text = "ОШЕЛОМЛЕНИЕ!"
 		
 		# Добивание выведенной из равновесия цели переводит UNBALANCED в KNOCKED_DOWN
 		if skill.has_tag(BattleTypes.SkillTag.FINISH_UNBALANCED) and target.is_alive() and target.has_status(BattleTypes.StatusType.UNBALANCED):
 			target.remove_status(BattleTypes.StatusType.UNBALANCED)
 			target.apply_status(BattleTypes.StatusType.KNOCKED_DOWN, 1, actor.runtime_id)
 			msg_parts.append("%s сбит с ног!" % target.display_name)
+			applied_status_type = int(BattleTypes.StatusType.KNOCKED_DOWN)
+			applied_status_text = "СБИТ С НОГ!"
 		
 		if skill.applies_status and qte_mult > 0.0 and target.is_alive() and randf() <= skill.status_apply_chance:
 			target.apply_status(
@@ -456,12 +588,18 @@ func _resolve_offensive_action(
 				skill.status_stacks_to_apply,
 				skill.status_is_permanent
 			)
-			msg_parts.append("Наложен статус %s." % BattleTypes.get_status_display_name(skill.status_to_apply))
+			var st_name: String = BattleTypes.get_status_display_name(skill.status_to_apply)
+			msg_parts.append("Наложен статус %s." % st_name)
+			applied_status_type = int(skill.status_to_apply)
+			applied_status_text = st_name.to_upper()
 		
 		# Печать Кеназ: критический удар ГГ поджигает цель (BURN на 2 хода)
 		if any_crit and actor.has_rune_seal(&"seal_kenaz") and target.is_alive():
 			target.apply_status(BattleTypes.StatusType.BURN, 2, actor.runtime_id, 1.0)
 			msg_parts.append("[Печать Кеназ: Ожог!]")
+			if applied_status_type < 0:
+				applied_status_type = int(BattleTypes.StatusType.BURN)
+				applied_status_text = "ОЖОГ"
 		
 		# Пороговые пассивки Потока оружия ГГ (например, Ожог при Потоке >= 90%)
 		if qte_mult > 0.0 and target.is_alive():
@@ -472,10 +610,28 @@ func _resolve_offensive_action(
 					actor.runtime_id,
 					eq_passive.flow_threshold_status_magnitude
 				)
+				var flow_st_name: String = BattleTypes.get_status_display_name(eq_passive.flow_threshold_status)
 				msg_parts.append("🔥 Поток пылает (%s) — наложен %s!" % [
 					eq_passive.display_name,
-					BattleTypes.get_status_display_name(eq_passive.flow_threshold_status)
+					flow_st_name
 				])
+				if applied_status_type < 0:
+					applied_status_type = int(eq_passive.flow_threshold_status)
+					applied_status_text = flow_st_name.to_upper()
+		
+		if not applied_status_text.is_empty():
+			if not target_events.is_empty():
+				var last_ev_idx: int = target_events.size() - 1
+				target_events[last_ev_idx]["status_type"] = applied_status_type
+				target_events[last_ev_idx]["status_text"] = applied_status_text
+			else:
+				target_events.append({
+					"target_index": target_idx,
+					"damage": 0,
+					"status_type": applied_status_type,
+					"status_text": applied_status_text
+				})
+		damage_events.append_array(target_events)
 	
 	if dealt_any_damage:
 		actor.resources.add_rage_on_damage_dealt()
@@ -492,8 +648,12 @@ func _resolve_offensive_action(
 		actor.apply_status(BattleTypes.StatusType.RELOAD_REQUIRED, 2, actor.runtime_id, 1.0, false, 1, true)
 		msg_parts.append("Требуется перезарядка самострелов.")
 	
-	_refresh_ui()
 	_emit_log(" ".join(msg_parts))
+	if _context.ui != null:
+		await _context.ui.play_attack_impact(attacker_idx, true, target_indices, damage_events, Callable(self, "_refresh_ui"))
+		if not _is_active or token != _sequence_token:
+			return
+	_refresh_ui()
 	_advance_after_action()
 
 func _advance_after_action() -> void:

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cu658akn5byx8"
-path="res://.godot/imported/home.png-e44694cc7d334a37f5708325cc2fa695.ctex"
+uid="uid://cq8xcxms2pcpu"
+path="res://.godot/imported/volva_house_interior.jpg-d64fb0a45ece84bcca14589c9754f32b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/locations/home.png"
-dest_files=["res://.godot/imported/home.png-e44694cc7d334a37f5708325cc2fa695.ctex"]
+source_file="res://assets/locations/interiors/volva_house_interior.jpg"
+dest_files=["res://.godot/imported/volva_house_interior.jpg-d64fb0a45ece84bcca14589c9754f32b.ctex"]
 
 [params]
 

@@ -61,6 +61,8 @@ signal party_member_clicked(party_index: int)
 var _party_cards: Array[Dictionary] = []
 var _party_arena_slots: Array[Dictionary] = []
 var _selectable_party_indices: Array[int] = []
+var _arena_container: Control = null
+var _floating_text_layer: Control = null
 var _sub_menu_panel: PanelContainer = null
 var _qte_backdrop_panel: PanelContainer = null
 var _arena_background_rect: TextureRect = null
@@ -69,6 +71,8 @@ var _arena_horizon_rect: ColorRect = null
 var _arena_ground_rect: ColorRect = null
 var _enemy_shadow_rect: TextureRect = null
 var _enemy_fallback_rect: ColorRect = null
+var _enemy_hp_trail_bar: ProgressBar = null
+var _player_hp_trail_bar: ProgressBar = null
 var _enemy_sprite_cache: Dictionary = {}
 var _active_party_index: int = 0
 var _focused_action_button: Button = null
@@ -77,6 +81,20 @@ var _log_tween: Tween = null
 var _log_history: Array[String] = []
 var _is_battle_end_menu_open: bool = false
 var _marker_bob_time: float = 0.0
+var _enemy_visual_base_pos: Vector2 = Vector2(398.0, 104.0)
+var _arena_container_base_pos: Vector2 = Vector2.ZERO
+var _hp_bar_last_values: Dictionary = {}
+var _hp_bar_owner_keys: Dictionary = {}
+var _hp_main_tweens: Dictionary = {}
+var _hp_trail_tweens: Dictionary = {}
+var _flash_tweens: Dictionary = {}
+var _node_rest_modulate: Dictionary = {}
+var _lunge_active_nodes: Dictionary = {}
+var _enemy_shake_tween: Tween = null
+var _arena_shake_tween: Tween = null
+var _sfx_player: AudioStreamPlayer = null
+var _sfx_cache: Dictionary = {}
+var _impact_sequence_id: int = 0
 
 func _ready() -> void:
 	if auto_build_ui_if_missing and (attack_button == null or combat_log_label == null or qte_slot_container == null):
@@ -87,6 +105,14 @@ func _ready() -> void:
 	clear_telegraph_banner()
 	set_qte_active(false)
 	hide_sub_menu()
+
+func _exit_tree() -> void:
+	_impact_sequence_id += 1
+	_kill_all_active_tweens()
+	_hp_bar_last_values.clear()
+	_hp_bar_owner_keys.clear()
+	_node_rest_modulate.clear()
+	_lunge_active_nodes.clear()
 
 func _process(delta: float) -> void:
 	if _party_arena_slots.is_empty():
@@ -259,7 +285,14 @@ func refresh_combatants(
 		if hero != null:
 			if player_name_label != null:
 				player_name_label.text = hero.display_name
-			_update_bar(player_hp_bar, hero.current_hp, hero.max_hp, true)
+			_update_hp_bar_animated(
+				player_hp_bar,
+				_player_hp_trail_bar,
+				hero.current_hp,
+				hero.max_hp,
+				"solo:%s:%d" % [hero.runtime_id, hero.max_hp],
+				true
+			)
 			if player_hp_label != null:
 				player_hp_label.text = "HP: %d/%d" % [hero.current_hp, hero.max_hp]
 	
@@ -283,7 +316,14 @@ func refresh_combatants(
 		if enemy_name_label != null:
 			enemy_name_label.text = enemy.display_name
 		_refresh_enemy_visual(enemy)
-		_update_bar(enemy_hp_bar, enemy.current_hp, enemy.max_hp, true)
+		_update_hp_bar_animated(
+			enemy_hp_bar,
+			_enemy_hp_trail_bar,
+			enemy.current_hp,
+			enemy.max_hp,
+			"enemy:%s:%d" % [enemy.runtime_id, enemy.max_hp],
+			true
+		)
 		if enemy_hp_label != null:
 			enemy_hp_label.text = "%d/%d" % [enemy.current_hp, enemy.max_hp]
 		if enemy_parts_label != null:
@@ -312,15 +352,19 @@ func _refresh_single_arena_slot(slot: Dictionary, party_idx: int, member: Combat
 	var selectable: bool = alive and (_selectable_party_indices.is_empty() or _selectable_party_indices.has(party_idx))
 	
 	if slot_root != null:
+		var slot_id: int = slot_root.get_instance_id()
 		var step_x: float = 6.0 if (is_active_turn and alive) else 0.0
-		slot_root.position = Vector2(base_pos.x + step_x, base_pos.y)
+		if not _lunge_active_nodes.has(slot_id):
+			slot_root.position = Vector2(roundf(base_pos.x + step_x), roundf(base_pos.y))
 		slot_root.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if selectable else Control.CURSOR_ARROW
+		var rest_col: Color = Color.WHITE
 		if not alive:
-			slot_root.modulate = Color(0.45, 0.45, 0.52, 0.72)
+			rest_col = Color(0.45, 0.45, 0.52, 0.72)
 		elif not selectable:
-			slot_root.modulate = Color(0.76, 0.78, 0.85, 0.90)
-		else:
-			slot_root.modulate = Color.WHITE
+			rest_col = Color(0.76, 0.78, 0.85, 0.90)
+		_node_rest_modulate[slot_id] = rest_col
+		if not _is_flash_active(slot_id):
+			slot_root.modulate = rest_col
 	
 	if sprite_rect != null:
 		sprite_rect.texture = get_fighter_fullbody_texture(member)
@@ -344,6 +388,7 @@ func _refresh_single_party_card(card: Dictionary, party_idx: int, member: Combat
 	var name_lbl: Label = card.get("name_label") as Label
 	var status_lbl: Label = card.get("status_label") as Label
 	var hp_bar: ProgressBar = card.get("hp_bar") as ProgressBar
+	var hp_trail_bar: ProgressBar = card.get("hp_trail_bar") as ProgressBar
 	var hp_lbl: Label = card.get("hp_label") as Label
 	var tension_bar_node: ProgressBar = card.get("tension_bar") as ProgressBar
 	var tension_lbl: Label = card.get("tension_label") as Label
@@ -366,18 +411,21 @@ func _refresh_single_party_card(card: Dictionary, party_idx: int, member: Combat
 		)
 	
 	if panel != null:
+		var panel_id: int = panel.get_instance_id()
 		panel.add_theme_stylebox_override("panel", InventoryVisualFactory.get_card_style(highlight_active))
 		var card_x: float = float(card.get("card_x", panel.position.x))
 		var base_y: float = float(card.get("base_y", BattleUIBuilder.CARD_BASE_Y))
 		var active_y: float = float(card.get("active_y", BattleUIBuilder.CARD_ACTIVE_LIFT_Y))
 		panel.position = Vector2(card_x, active_y if highlight_active else base_y)
 		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if selectable else Control.CURSOR_ARROW
+		var panel_rest_col: Color = Color.WHITE
 		if not alive:
-			panel.modulate = Color(0.58, 0.58, 0.64, 0.85)
+			panel_rest_col = Color(0.58, 0.58, 0.64, 0.85)
 		elif not selectable:
-			panel.modulate = Color(0.76, 0.78, 0.84, 0.88)
-		else:
-			panel.modulate = Color.WHITE
+			panel_rest_col = Color(0.76, 0.78, 0.84, 0.88)
+		_node_rest_modulate[panel_id] = panel_rest_col
+		if not _is_flash_active(panel_id):
+			panel.modulate = panel_rest_col
 	
 	if name_lbl != null:
 		var prefix: String = "▶ " if highlight_active else ""
@@ -395,7 +443,14 @@ func _refresh_single_party_card(card: Dictionary, party_idx: int, member: Combat
 	var hp_ratio: float = float(member.current_hp) / float(maxi(1, member.max_hp))
 	var hp_fill_col: Color = InventoryVisualFactory.BAR_HP if hp_ratio <= 0.30 else Color(0.22, 0.78, 0.34, 1.0)
 	_set_bar_fill_color(hp_bar, hp_fill_col)
-	_update_bar(hp_bar, member.current_hp, member.max_hp, true)
+	_update_hp_bar_animated(
+		hp_bar,
+		hp_trail_bar,
+		member.current_hp,
+		member.max_hp,
+		"party_%d:%s:%d" % [party_idx, member.runtime_id, member.max_hp],
+		true
+	)
 	if hp_lbl != null:
 		var b_tag: String = "+%d" % barrier_hp if barrier_hp > 0 else ""
 		hp_lbl.text = "%d/%d%s" % [member.current_hp, member.max_hp, b_tag]
@@ -802,6 +857,12 @@ func _apply_built_ui(built: Dictionary) -> void:
 		for slot_item: Variant in arena_var:
 			if slot_item is Dictionary:
 				_party_arena_slots.append(slot_item as Dictionary)
+	_arena_container = built.get("arena_container") as Control
+	if _arena_container != null:
+		_arena_container_base_pos = _arena_container.position
+	_floating_text_layer = built.get("floating_text_layer") as Control
+	_enemy_hp_trail_bar = built.get("enemy_hp_trail_bar") as ProgressBar
+	_player_hp_trail_bar = built.get("player_hp_trail_bar") as ProgressBar
 	_sub_menu_panel = built.get("sub_menu_panel") as PanelContainer
 	_qte_backdrop_panel = built.get("qte_backdrop_panel") as PanelContainer
 	_arena_background_rect = built.get("arena_background_rect") as TextureRect
@@ -833,6 +894,8 @@ func _apply_built_ui(built: Dictionary) -> void:
 	if enemy_parts_label == null: enemy_parts_label = built.get("enemy_parts_label") as Label
 	if enemy_statuses_label == null: enemy_statuses_label = built.get("enemy_statuses_label") as Label
 	if enemy_visual_rect == null: enemy_visual_rect = built.get("enemy_visual_rect") as TextureRect
+	if enemy_visual_rect != null:
+		_enemy_visual_base_pos = enemy_visual_rect.position
 	if telegraph_banner_label == null: telegraph_banner_label = built.get("telegraph_banner_label") as Label
 	if combat_log_label == null: combat_log_label = built.get("combat_log_label") as RichTextLabel
 	_bind_party_click_handlers()
@@ -868,9 +931,13 @@ func _refresh_enemy_visual(enemy: Combatant) -> void:
 	var sprite_tex: Texture2D = _resolve_enemy_sprite(enemy)
 	var alive: bool = enemy != null and enemy.is_alive()
 	if enemy_visual_rect != null:
+		var enemy_node_id: int = enemy_visual_rect.get_instance_id()
 		enemy_visual_rect.texture = sprite_tex
 		enemy_visual_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		enemy_visual_rect.modulate = Color.WHITE if alive else Color(0.55, 0.55, 0.62, 0.72)
+		var rest_col: Color = Color.WHITE if alive else Color(0.55, 0.55, 0.62, 0.72)
+		_node_rest_modulate[enemy_node_id] = rest_col
+		if not _is_flash_active(enemy_node_id):
+			enemy_visual_rect.modulate = rest_col
 	if _enemy_fallback_rect != null:
 		_enemy_fallback_rect.visible = sprite_tex == null
 		if sprite_tex == null and enemy != null:
@@ -933,3 +1000,678 @@ func _format_statuses(combatant: Combatant) -> String:
 		var turn_part: String = "∞" if st.is_permanent_in_battle else str(st.remaining_turns)
 		parts.append("%s%s(%s)" % [BattleTypes.get_status_display_name(st.status_type), stack_part, turn_part])
 	return ", ".join(parts)
+
+## Сбрасывает активные визуальные эффекты (при рестарте песочницы или начале нового боя)
+func reset_visual_effects(clear_floating_texts: bool = false) -> void:
+	_impact_sequence_id += 1
+	_kill_all_active_tweens()
+	_hp_bar_last_values.clear()
+	_hp_bar_owner_keys.clear()
+	_lunge_active_nodes.clear()
+	if is_instance_valid(_arena_container):
+		_arena_container.position = Vector2(roundf(_arena_container_base_pos.x), roundf(_arena_container_base_pos.y))
+	if is_instance_valid(enemy_visual_rect):
+		enemy_visual_rect.position = Vector2(roundf(_enemy_visual_base_pos.x), roundf(_enemy_visual_base_pos.y))
+		var e_id: int = enemy_visual_rect.get_instance_id()
+		enemy_visual_rect.modulate = _node_rest_modulate.get(e_id, Color.WHITE) as Color
+	for slot: Dictionary in _party_arena_slots:
+		var slot_root: Control = slot.get("root") as Control
+		if is_instance_valid(slot_root):
+			var base_pos: Vector2 = slot.get("base_pos", Vector2.ZERO) as Vector2
+			slot_root.position = Vector2(roundf(base_pos.x), roundf(base_pos.y))
+			slot_root.modulate = _node_rest_modulate.get(slot_root.get_instance_id(), Color.WHITE) as Color
+	for card: Dictionary in _party_cards:
+		var panel: PanelContainer = card.get("panel") as PanelContainer
+		if is_instance_valid(panel):
+			panel.modulate = _node_rest_modulate.get(panel.get_instance_id(), Color.WHITE) as Color
+	if clear_floating_texts and is_instance_valid(_floating_text_layer):
+		for child: Node in _floating_text_layer.get_children():
+			child.queue_free()
+
+## Возвращает точку появления всплывающего текста над спрайтом противника
+func get_enemy_impact_pos() -> Vector2:
+	if is_instance_valid(enemy_visual_rect):
+		return Vector2(
+			roundf(_enemy_visual_base_pos.x + enemy_visual_rect.size.x * 0.5),
+			roundf(_enemy_visual_base_pos.y + 26.0)
+		)
+	return Vector2(468.0, 130.0)
+
+## Возвращает точку появления всплывающего текста над спрайтом бойца отряда
+func get_party_impact_pos(party_index: int) -> Vector2:
+	if party_index >= 0 and party_index < _party_arena_slots.size():
+		var slot: Dictionary = _party_arena_slots[party_index]
+		var base_pos: Vector2 = slot.get("base_pos", Vector2.ZERO) as Vector2
+		return Vector2(roundf(base_pos.x + 22.0), roundf(base_pos.y + 8.0))
+	return Vector2(180.0, 140.0)
+
+## Создаёт всплывающие цифры урона, критов, лечения, блока и статусов поверх арены
+func spawn_floating_text(world_pos: Vector2, text: String, style_type: String) -> void:
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	var clean_text: String = text.strip_edges()
+	if clean_text.is_empty():
+		return
+	var parent_layer: Control = _floating_text_layer if is_instance_valid(_floating_text_layer) else self
+	
+	var lbl: Label = Label.new()
+	lbl.text = clean_text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var px_theme: Theme = InventoryVisualFactory.get_inventory_theme()
+	if px_theme != null:
+		lbl.theme = px_theme
+	var px_font: Font = InventoryVisualFactory.get_pixel_font()
+	if px_font != null:
+		lbl.add_theme_font_override("font", px_font)
+	
+	var style_lc: String = style_type.strip_edges().to_lower()
+	var font_col: Color = Color("#f4f1ea")
+	var font_sz: int = 10
+	var rise_px: float = 28.0
+	var jitter_x: float = randf_range(-8.0, 8.0)
+	var duration: float = 1.05
+	var is_crit_style: bool = (style_lc == "crit")
+	
+	match style_lc:
+		"crit":
+			font_col = Color("#ffd15c")
+			font_sz = 11
+			rise_px = 28.0
+			jitter_x = randf_range(-5.0, 5.0)
+		"heal":
+			font_col = Color("#6ee787")
+			font_sz = 10
+			rise_px = 28.0
+			jitter_x = randf_range(-5.0, 5.0)
+			duration = 1.05
+		"block", "miss":
+			font_col = Color("#9fb0c7")
+			font_sz = 9
+			rise_px = 24.0
+			jitter_x = randf_range(-6.0, 6.0)
+			duration = 1.05
+		_:
+			if style_lc.begins_with("status"):
+				font_col = _resolve_status_text_color(style_lc, clean_text.to_upper())
+				font_sz = 8
+				rise_px = 26.0
+				jitter_x = randf_range(-6.0, 6.0)
+				duration = 1.10
+	
+	lbl.add_theme_font_size_override("font_size", font_sz)
+	lbl.add_theme_color_override("font_color", font_col)
+	lbl.add_theme_constant_override("outline_size", 1)
+	lbl.add_theme_color_override("font_outline_color", Color("#121721"))
+	parent_layer.add_child(lbl)
+	lbl.reset_size()
+	
+	var lbl_size: Vector2 = lbl.size
+	if lbl_size.x <= 1.0:
+		lbl_size = lbl.get_combined_minimum_size()
+	var start_x: float = clampf(
+		roundf(world_pos.x - lbl_size.x * 0.5 + jitter_x),
+		6.0,
+		BattleUIBuilder.VIEWPORT_W - lbl_size.x - 6.0
+	)
+	var start_y: float = clampf(
+		roundf(world_pos.y - lbl_size.y * 0.5),
+		28.0,
+		BattleUIBuilder.VIEWPORT_H - lbl_size.y - 6.0
+	)
+	var start_pos: Vector2 = Vector2(start_x, start_y)
+	var end_y: float = maxf(26.0, start_y - rise_px)
+	lbl.position = start_pos
+	lbl.pivot_offset = Vector2(roundf(lbl_size.x * 0.5), roundf(lbl_size.y * 0.5))
+	
+	var tw: Tween = lbl.create_tween()
+	if is_crit_style:
+		lbl.scale = Vector2(1.25, 1.25)
+		tw.set_parallel(true)
+		tw.tween_property(lbl, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(lbl):
+				return
+			lbl.position = Vector2(start_pos.x, roundf(lerpf(start_pos.y, end_y, t)))
+		, 0.0, 1.0, 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.set_parallel(false)
+		tw.tween_interval(0.28)
+		tw.tween_property(lbl, "modulate:a", 0.0, 0.50).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	else:
+		tw.set_parallel(true)
+		tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(lbl):
+				return
+			lbl.position = Vector2(start_pos.x, roundf(lerpf(start_pos.y, end_y, t)))
+		, 0.0, 1.0, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(lbl, "modulate:a", 0.0, duration * 0.45).set_delay(duration * 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.set_parallel(false)
+	tw.tween_callback(lbl.queue_free)
+
+## Проигрывает выпад атакующего, вспышку, хитстоп, тряску, звук и каскад всплывающих цифр
+func play_attack_impact(
+	attacker_index: int,
+	is_player_attacker: bool,
+	target_indices: Array[int],
+	damage_events: Array[Dictionary],
+	on_impact: Callable = Callable()
+) -> void:
+	if not is_instance_valid(self) or not is_inside_tree():
+		if on_impact.is_valid():
+			on_impact.call()
+		return
+	
+	_impact_sequence_id += 1
+	var seq_id: int = _impact_sequence_id
+	
+	var attacker_node: Control = null
+	var attacker_start_pos: Vector2 = Vector2.ZERO
+	var windup_delta_x: float = 0.0
+	var windup_dur: float = 0.07
+	var lunge_delta_x: float = 0.0
+	var lunge_in_dur: float = 0.13
+	var lunge_out_dur: float = 0.20
+	
+	if is_player_attacker:
+		if attacker_index >= 0 and attacker_index < _party_arena_slots.size():
+			attacker_node = _party_arena_slots[attacker_index].get("root") as Control
+		windup_delta_x = -4.0
+		lunge_delta_x = 22.0
+		lunge_in_dur = 0.13
+		lunge_out_dur = 0.20
+	else:
+		attacker_node = enemy_visual_rect
+		windup_delta_x = 5.0
+		lunge_delta_x = -24.0
+		lunge_in_dur = 0.15
+		lunge_out_dur = 0.22
+	
+	var attacker_id: int = -1
+	if is_instance_valid(attacker_node):
+		attacker_id = attacker_node.get_instance_id()
+		attacker_start_pos = Vector2(roundf(attacker_node.position.x), roundf(attacker_node.position.y))
+		_lunge_active_nodes[attacker_id] = true
+		var windup_pos: Vector2 = Vector2(roundf(attacker_start_pos.x + windup_delta_x), attacker_start_pos.y)
+		var lunge_target_pos: Vector2 = Vector2(roundf(attacker_start_pos.x + lunge_delta_x), attacker_start_pos.y)
+		var lunge_tw: Tween = create_tween()
+		lunge_tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(attacker_node):
+				return
+			attacker_node.position = Vector2(roundf(lerpf(attacker_start_pos.x, windup_pos.x, t)), attacker_start_pos.y)
+		, 0.0, 1.0, windup_dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		lunge_tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(attacker_node):
+				return
+			attacker_node.position = Vector2(roundf(lerpf(windup_pos.x, lunge_target_pos.x, t)), attacker_start_pos.y)
+		, 0.0, 1.0, lunge_in_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		await lunge_tw.finished
+		if not is_instance_valid(self) or not is_inside_tree() or seq_id != _impact_sequence_id:
+			_lunge_active_nodes.erase(attacker_id)
+			return
+	
+	if on_impact.is_valid():
+		on_impact.call()
+	
+	var events_to_play: Array[Dictionary] = damage_events
+	if events_to_play.is_empty() and not target_indices.is_empty():
+		events_to_play = []
+		for t_idx: int in target_indices:
+			events_to_play.append({"target_index": t_idx, "damage": 0})
+	
+	for ev_idx: int in range(events_to_play.size()):
+		if ev_idx > 0:
+			await get_tree().create_timer(0.15).timeout
+			if not is_instance_valid(self) or not is_inside_tree() or seq_id != _impact_sequence_id:
+				if attacker_id >= 0:
+					_lunge_active_nodes.erase(attacker_id)
+				return
+		
+		var ev: Dictionary = events_to_play[ev_idx]
+		var fallback_t_idx: int = target_indices[0] if not target_indices.is_empty() else 0
+		var t_idx: int = int(ev.get("target_index", fallback_t_idx))
+		var dmg: int = int(ev.get("damage", 0))
+		var is_crit: bool = bool(ev.get("is_crit", false))
+		var missed: bool = bool(ev.get("missed", false))
+		var is_blocked: bool = bool(ev.get("is_blocked", false))
+		var block_ratio: float = float(ev.get("block_ratio", 0.0))
+		var guard_broken: bool = bool(ev.get("guard_broken", false))
+		var absorbed: int = int(ev.get("absorbed", 0))
+		var heavy_hit: bool = bool(ev.get("heavy_hit", false))
+		var status_type: int = int(ev.get("status_type", -1))
+		var status_text: String = str(ev.get("status_text", "")).strip_edges()
+		var extra_text: String = str(ev.get("extra_text", "")).strip_edges()
+		var extra_style: String = str(ev.get("extra_style", "block"))
+		
+		var impact_pos: Vector2 = get_enemy_impact_pos() if is_player_attacker else get_party_impact_pos(t_idx)
+		var cascade_offset: Vector2 = Vector2(0.0, float(ev_idx % 3) * -6.0)
+		
+		if missed:
+			play_battle_sfx("miss")
+			spawn_floating_text(impact_pos + cascade_offset, "ПРОМАХ", "miss")
+			continue
+		
+		var flash_col: Color = Color(2.2, 2.2, 2.2, 1.0)
+		if is_crit:
+			flash_col = Color(2.4, 2.0, 1.1, 1.0)
+		elif status_type >= 0:
+			flash_col = _get_status_flash_color(status_type)
+		elif is_blocked and dmg <= 0:
+			flash_col = Color(1.4, 1.6, 2.0, 1.0)
+		
+		var flash_hold: float = 0.16 if is_crit else 0.12
+		var flash_fade: float = 0.14
+		if is_player_attacker:
+			if is_instance_valid(enemy_visual_rect):
+				_flash_node(enemy_visual_rect, flash_col, flash_hold, flash_fade)
+				_shake_node_x(enemy_visual_rect, _enemy_visual_base_pos, 6.0, 0.28, false)
+		else:
+			if t_idx >= 0 and t_idx < _party_arena_slots.size():
+				var hero_slot_root: Control = _party_arena_slots[t_idx].get("root") as Control
+				if is_instance_valid(hero_slot_root):
+					_flash_node(hero_slot_root, flash_col, flash_hold, flash_fade)
+			if t_idx >= 0 and t_idx < _party_cards.size():
+				var card_panel: PanelContainer = _party_cards[t_idx].get("panel") as PanelContainer
+				if is_instance_valid(card_panel):
+					_flash_node(card_panel, flash_col, flash_hold, flash_fade)
+			if is_instance_valid(_arena_container):
+				var shake_amp: float = 5.0 if (is_crit or guard_broken) else (2.0 if (is_blocked and dmg <= 0) else 4.0)
+				_shake_node_x(_arena_container, _arena_container_base_pos, shake_amp, 0.25, true)
+		
+		if guard_broken:
+			play_battle_sfx("guard_break")
+		elif is_crit:
+			play_battle_sfx("crit")
+		elif is_blocked and (dmg <= 0 or block_ratio >= 0.6):
+			play_battle_sfx("block")
+		else:
+			play_battle_sfx("hit")
+		
+		if guard_broken:
+			spawn_floating_text(impact_pos + Vector2(0.0, -14.0), "ПРОБИТИЕ!", "crit")
+		
+		if dmg > 0:
+			var dmg_style: String = "crit" if is_crit else "damage"
+			var dmg_str: String = "-%d!" % dmg if is_crit else "-%d" % dmg
+			spawn_floating_text(impact_pos + cascade_offset, dmg_str, dmg_style)
+			if is_blocked:
+				spawn_floating_text(impact_pos + Vector2(16.0, 8.0), "БЛОК %d%%" % roundi(block_ratio * 100.0), "block")
+			elif absorbed > 0:
+				spawn_floating_text(impact_pos + Vector2(16.0, 8.0), "БАРЬЕР -%d" % absorbed, "block")
+		elif is_blocked:
+			var blk_lbl: String = "БЛОК" if block_ratio >= 0.99 or block_ratio <= 0.0 else "БЛОК %d%%" % roundi(block_ratio * 100.0)
+			spawn_floating_text(impact_pos + cascade_offset, blk_lbl, "block")
+		elif absorbed > 0:
+			spawn_floating_text(impact_pos + cascade_offset, "БАРЬЕР -%d" % absorbed, "block")
+		elif not extra_text.is_empty():
+			spawn_floating_text(impact_pos + cascade_offset, extra_text, extra_style)
+		
+		if not status_text.is_empty():
+			spawn_floating_text(impact_pos + Vector2(0.0, -18.0), status_text.to_upper(), _get_status_style_key(status_type))
+		
+		var hitstop_dur: float = 0.11 if (is_crit or guard_broken or heavy_hit) else 0.07
+		await get_tree().create_timer(hitstop_dur).timeout
+		if not is_instance_valid(self) or not is_inside_tree() or seq_id != _impact_sequence_id:
+			if attacker_id >= 0:
+				_lunge_active_nodes.erase(attacker_id)
+			return
+	
+	if is_instance_valid(attacker_node) and attacker_id >= 0:
+		var ret_from: Vector2 = Vector2(roundf(attacker_node.position.x), roundf(attacker_node.position.y))
+		var return_tw: Tween = create_tween()
+		return_tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(attacker_node):
+				return
+			attacker_node.position = Vector2(roundf(lerpf(ret_from.x, attacker_start_pos.x, t)), attacker_start_pos.y)
+		, 0.0, 1.0, lunge_out_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+		await return_tw.finished
+		_lunge_active_nodes.erase(attacker_id)
+		if is_instance_valid(attacker_node):
+			attacker_node.position = attacker_start_pos
+
+## Визуальный и звуковой отклик для тиков DoT и регенерации в конце раунда
+func play_status_tick_feedback(
+	target_index: int,
+	is_player_target: bool,
+	status_type: int,
+	damage: int,
+	heal_amount: int = 0
+) -> void:
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	var impact_pos: Vector2 = get_party_impact_pos(target_index) if is_player_target else get_enemy_impact_pos()
+	if heal_amount > 0:
+		play_battle_sfx("heal")
+		spawn_floating_text(impact_pos, "+%d" % heal_amount, "heal")
+		if is_player_target and target_index >= 0 and target_index < _party_arena_slots.size():
+			var slot_root: Control = _party_arena_slots[target_index].get("root") as Control
+			if is_instance_valid(slot_root):
+				_flash_node(slot_root, Color(0.9, 1.9, 1.1, 1.0), 0.07, 0.14)
+		return
+	
+	if damage <= 0:
+		return
+	play_battle_sfx("dot")
+	var tint_col: Color = _get_status_flash_color(status_type)
+	if is_player_target:
+		if target_index >= 0 and target_index < _party_arena_slots.size():
+			var hero_root: Control = _party_arena_slots[target_index].get("root") as Control
+			if is_instance_valid(hero_root):
+				_flash_node(hero_root, tint_col, 0.07, 0.12)
+		if target_index >= 0 and target_index < _party_cards.size():
+			var card_panel: PanelContainer = _party_cards[target_index].get("panel") as PanelContainer
+			if is_instance_valid(card_panel):
+				_flash_node(card_panel, tint_col, 0.07, 0.12)
+		if is_instance_valid(_arena_container):
+			_shake_node_x(_arena_container, _arena_container_base_pos, 2.0, 0.12, true)
+	else:
+		if is_instance_valid(enemy_visual_rect):
+			_flash_node(enemy_visual_rect, tint_col, 0.07, 0.12)
+			_shake_node_x(enemy_visual_rect, _enemy_visual_base_pos, 3.0, 0.14, false)
+	
+	spawn_floating_text(impact_pos, "-%d" % damage, "damage")
+	if status_type >= 0:
+		var st_name: String = BattleTypes.get_status_display_name(status_type as BattleTypes.StatusType).to_upper()
+		spawn_floating_text(impact_pos + Vector2(0.0, -14.0), st_name, _get_status_style_key(status_type))
+
+## Воспроизводит короткий звук боя через AudioManager (если присутствует) или встроенный 8-bit синтезатор
+func play_battle_sfx(sfx_id: String) -> void:
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	var audio_mgr: Node = get_node_or_null("/root/AudioManager")
+	if audio_mgr != null and audio_mgr.has_method("play_sfx"):
+		audio_mgr.call("play_sfx", sfx_id)
+		return
+	_ensure_sfx_player()
+	if _sfx_player == null:
+		return
+	var wav: AudioStreamWAV = _get_or_create_8bit_sfx(sfx_id)
+	if wav != null:
+		_sfx_player.stream = wav
+		_sfx_player.play()
+
+func _update_hp_bar_animated(
+	bar: ProgressBar,
+	trail_bar: ProgressBar,
+	current_val: int,
+	max_val: int,
+	owner_key: String,
+	show_bar: bool
+) -> void:
+	if bar == null:
+		return
+	var safe_max: int = maxi(1, max_val)
+	var clamped_val: int = clampi(current_val, 0, safe_max)
+	var bar_id: int = bar.get_instance_id()
+	
+	bar.visible = show_bar
+	bar.max_value = float(safe_max)
+	if trail_bar != null:
+		trail_bar.visible = show_bar
+		trail_bar.max_value = float(safe_max)
+	
+	var prev_owner: String = str(_hp_bar_owner_keys.get(bar_id, ""))
+	var is_first_or_new_owner: bool = (not _hp_bar_last_values.has(bar_id)) or (prev_owner != owner_key)
+	if is_first_or_new_owner or not is_inside_tree():
+		_kill_single_tween(_hp_main_tweens, bar_id)
+		_kill_single_tween(_hp_trail_tweens, bar_id)
+		bar.value = float(clamped_val)
+		if trail_bar != null:
+			trail_bar.value = float(clamped_val)
+		_hp_bar_last_values[bar_id] = clamped_val
+		_hp_bar_owner_keys[bar_id] = owner_key
+		return
+	
+	var prev_val: int = int(_hp_bar_last_values[bar_id])
+	_hp_bar_last_values[bar_id] = clamped_val
+	_hp_bar_owner_keys[bar_id] = owner_key
+	
+	if clamped_val == prev_val:
+		return
+	
+	_kill_single_tween(_hp_main_tweens, bar_id)
+	_kill_single_tween(_hp_trail_tweens, bar_id)
+	
+	if clamped_val < prev_val:
+		if trail_bar != null:
+			trail_bar.value = maxf(trail_bar.value, float(prev_val))
+		var main_tw: Tween = create_tween()
+		main_tw.tween_property(bar, "value", float(clamped_val), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_hp_main_tweens[bar_id] = main_tw
+		if trail_bar != null:
+			var trail_tw: Tween = create_tween()
+			trail_tw.tween_interval(0.42)
+			trail_tw.tween_property(trail_bar, "value", float(clamped_val), 0.40).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			_hp_trail_tweens[bar_id] = trail_tw
+	else:
+		var heal_tw: Tween = create_tween()
+		heal_tw.tween_property(bar, "value", float(clamped_val), 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_hp_main_tweens[bar_id] = heal_tw
+		if trail_bar != null:
+			var heal_trail_tw: Tween = create_tween()
+			heal_trail_tw.tween_property(trail_bar, "value", float(clamped_val), 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_hp_trail_tweens[bar_id] = heal_trail_tw
+
+func _flash_node(node: CanvasItem, flash_color: Color, hold_duration: float = 0.12, return_duration: float = 0.14) -> void:
+	if not is_instance_valid(node) or not is_inside_tree():
+		return
+	var node_id: int = node.get_instance_id()
+	_kill_single_tween(_flash_tweens, node_id)
+	if not _node_rest_modulate.has(node_id):
+		_node_rest_modulate[node_id] = node.modulate
+	node.modulate = flash_color
+	var tw: Tween = create_tween()
+	tw.tween_interval(hold_duration)
+	tw.tween_method(func(t: float) -> void:
+		if not is_instance_valid(node):
+			return
+		var rest_col: Color = _node_rest_modulate.get(node_id, Color.WHITE) as Color
+		node.modulate = flash_color.lerp(rest_col, t)
+	, 0.0, 1.0, return_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void:
+		_flash_tweens.erase(node_id)
+		if is_instance_valid(node):
+			node.modulate = _node_rest_modulate.get(node_id, Color.WHITE) as Color
+	)
+	_flash_tweens[node_id] = tw
+
+func _shake_node_x(node: Control, base_pos: Vector2, amplitude: float, duration: float, is_arena: bool) -> void:
+	if not is_instance_valid(node) or not is_inside_tree():
+		return
+	if is_arena:
+		if _arena_shake_tween != null and _arena_shake_tween.is_valid():
+			_arena_shake_tween.kill()
+	else:
+		if _enemy_shake_tween != null and _enemy_shake_tween.is_valid():
+			_enemy_shake_tween.kill()
+	
+	var snapped_base: Vector2 = Vector2(roundf(base_pos.x), roundf(base_pos.y))
+	var tw: Tween = create_tween()
+	tw.tween_method(func(progress: float) -> void:
+		if not is_instance_valid(node):
+			return
+		var decay: float = clampf(1.0 - progress, 0.0, 1.0)
+		var offset_x: float = roundf(sin(progress * TAU * 4.5) * amplitude * decay)
+		node.position = Vector2(roundf(snapped_base.x + offset_x), snapped_base.y)
+	, 0.0, 1.0, duration)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(node):
+			node.position = snapped_base
+	)
+	if is_arena:
+		_arena_shake_tween = tw
+	else:
+		_enemy_shake_tween = tw
+
+func _is_flash_active(node_id: int) -> bool:
+	if not _flash_tweens.has(node_id):
+		return false
+	var tw: Tween = _flash_tweens[node_id] as Tween
+	return tw != null and tw.is_valid()
+
+func _kill_single_tween(dict: Dictionary, key: int) -> void:
+	if not dict.has(key):
+		return
+	var tw: Tween = dict[key] as Tween
+	if tw != null and tw.is_valid():
+		tw.kill()
+	dict.erase(key)
+
+func _kill_tween_dict(dict: Dictionary) -> void:
+	for key: Variant in dict.keys():
+		var tw: Tween = dict[key] as Tween
+		if tw != null and tw.is_valid():
+			tw.kill()
+	dict.clear()
+
+func _kill_all_active_tweens() -> void:
+	if _log_tween != null and _log_tween.is_valid():
+		_log_tween.kill()
+	_log_tween = null
+	if _enemy_shake_tween != null and _enemy_shake_tween.is_valid():
+		_enemy_shake_tween.kill()
+	_enemy_shake_tween = null
+	if _arena_shake_tween != null and _arena_shake_tween.is_valid():
+		_arena_shake_tween.kill()
+	_arena_shake_tween = null
+	_kill_tween_dict(_hp_main_tweens)
+	_kill_tween_dict(_hp_trail_tweens)
+	_kill_tween_dict(_flash_tweens)
+
+func _get_status_flash_color(status_type: int) -> Color:
+	match status_type:
+		BattleTypes.StatusType.BURN:
+			return Color(2.3, 1.3, 0.7, 1.0)
+		BattleTypes.StatusType.BLEED:
+			return Color(2.2, 0.75, 0.8, 1.0)
+		BattleTypes.StatusType.FREEZE:
+			return Color(0.9, 1.9, 2.4, 1.0)
+		BattleTypes.StatusType.POISON:
+			return Color(1.0, 2.2, 0.9, 1.0)
+		BattleTypes.StatusType.STUN, BattleTypes.StatusType.STAGGER, BattleTypes.StatusType.KNOCKED_DOWN:
+			return Color(2.3, 2.0, 0.9, 1.0)
+	return Color(1.9, 1.5, 2.3, 1.0)
+
+func _get_status_style_key(status_type: int) -> String:
+	match status_type:
+		BattleTypes.StatusType.BURN:
+			return "status_burn"
+		BattleTypes.StatusType.BLEED:
+			return "status_bleed"
+		BattleTypes.StatusType.POISON:
+			return "status_poison"
+		BattleTypes.StatusType.FREEZE:
+			return "status_freeze"
+		BattleTypes.StatusType.STUN, BattleTypes.StatusType.STAGGER, BattleTypes.StatusType.KNOCKED_DOWN:
+			return "status_stun"
+	return "status"
+
+func _resolve_status_text_color(style_lc: String, text_upper: String) -> Color:
+	if style_lc == "status_burn" or text_upper.contains("ОЖОГ"):
+		return Color("#ff7b3a")
+	if style_lc == "status_bleed" or text_upper.contains("КРОВОТ"):
+		return Color("#e84855")
+	if style_lc == "status_poison" or text_upper.contains("ЯД"):
+		return Color("#7ce85b")
+	if style_lc == "status_freeze" or text_upper.contains("ЗАМОРОЗ"):
+		return Color("#7be0ff")
+	if style_lc == "status_stun" or text_upper.contains("ОГЛУШ") or text_upper.contains("ОШЕЛОМ") or text_upper.contains("СБИТ"):
+		return Color("#ffd15c")
+	return Color("#c8a8ff")
+
+func _ensure_sfx_player() -> void:
+	if is_instance_valid(_sfx_player):
+		return
+	_sfx_player = AudioStreamPlayer.new()
+	_sfx_player.name = "BattleSFXPlayer"
+	_sfx_player.max_polyphony = 6
+	_sfx_player.volume_db = -8.0
+	add_child(_sfx_player)
+
+func _get_or_create_8bit_sfx(sfx_id: String) -> AudioStreamWAV:
+	if _sfx_cache.has(sfx_id):
+		return _sfx_cache[sfx_id] as AudioStreamWAV
+	var wav: AudioStreamWAV = _build_8bit_wav(sfx_id)
+	_sfx_cache[sfx_id] = wav
+	return wav
+
+func _build_8bit_wav(sfx_id: String) -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var dur: float = 0.08
+	match sfx_id:
+		"crit":
+			dur = 0.13
+		"guard_break":
+			dur = 0.15
+		"block":
+			dur = 0.09
+		"heal":
+			dur = 0.14
+		"miss":
+			dur = 0.08
+		"dot":
+			dur = 0.07
+	var sample_count: int = maxi(1, roundi(dur * float(mix_rate)))
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+	var phase: float = 0.0
+	var rng_state: int = 1337 + sfx_id.length() * 97
+	
+	for i: int in range(sample_count):
+		var t_norm: float = float(i) / float(sample_count)
+		var env: float = clampf(1.0 - t_norm, 0.0, 1.0)
+		var freq: float = 220.0
+		var sample_f: float = 0.0
+		rng_state = (rng_state * 1103515245 + 12345) & 0x7FFFFFFF
+		var noise: float = (float(rng_state % 2000) / 1000.0) - 1.0
+		
+		match sfx_id:
+			"crit":
+				freq = lerpf(520.0, 880.0, clampf(t_norm * 2.2, 0.0, 1.0)) if t_norm < 0.45 else 1040.0
+				phase += TAU * freq / float(mix_rate)
+				var sq: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				var sub: float = 1.0 if sin(phase * 0.25) >= 0.0 else -1.0
+				sample_f = (sq * 0.55 + sub * 0.30 + noise * (0.25 * (1.0 - t_norm))) * env
+			"guard_break":
+				freq = lerpf(210.0, 62.0, t_norm)
+				phase += TAU * freq / float(mix_rate)
+				var sq_gb: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				sample_f = (sq_gb * 0.60 + noise * 0.40) * env
+			"block":
+				freq = 360.0 if t_norm < 0.35 else 240.0
+				phase += TAU * freq / float(mix_rate)
+				var sq_blk: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				sample_f = sq_blk * 0.65 * pow(env, 1.4)
+			"miss":
+				freq = lerpf(480.0, 190.0, t_norm)
+				phase += TAU * freq / float(mix_rate)
+				var tri: float = 2.0 * absf(2.0 * (phase / TAU - floorf(phase / TAU + 0.5))) - 1.0
+				sample_f = (tri * 0.45 + noise * 0.12) * pow(env, 1.5)
+			"heal":
+				freq = 523.25 if t_norm < 0.48 else 659.25
+				phase += TAU * freq / float(mix_rate)
+				var sq_h: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				sample_f = sq_h * 0.40 * env
+			"dot":
+				freq = lerpf(300.0, 150.0, t_norm)
+				phase += TAU * freq / float(mix_rate)
+				var sq_d: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				sample_f = (sq_d * 0.45 + noise * 0.35) * env
+			_:
+				freq = lerpf(260.0, 95.0, t_norm)
+				phase += TAU * freq / float(mix_rate)
+				var sq_hit: float = 1.0 if sin(phase) >= 0.0 else -1.0
+				sample_f = (sq_hit * 0.60 + noise * (0.35 * clampf(1.0 - t_norm * 2.5, 0.0, 1.0))) * env
+		
+		var s16: int = clampi(roundi(sample_f * 16000.0), -32767, 32767)
+		var u16: int = s16 & 0xFFFF
+		pcm[i * 2] = u16 & 0xFF
+		pcm[i * 2 + 1] = (u16 >> 8) & 0xFF
+	
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.data = pcm
+	return wav

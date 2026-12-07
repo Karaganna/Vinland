@@ -16,6 +16,10 @@ const DEFAULT_BATTLE_BACKGROUND_PATH: String = "res://assets/battle/backgrounds/
 var saved_player_position: Vector2 = Vector2.ZERO
 ## Флаг наличия валидной сохраненной позиции (для переходов между локациями мира)
 var has_saved_player_position: bool = false
+## Позиция возврата игрока в деревню при выходе из любого здания (не конфликтует с возвратом из боя)
+var village_return_position: Vector2 = Vector2.ZERO
+## Одноразовый флаг возврата к двери здания в деревне (сбрасывается при загрузке village_location.tscn)
+var has_village_return_position: bool = false
 ## Путь к сцене, из которой начался бой, для точного возврата (legacy-совместимость)
 var saved_return_scene_path: String = ""
 
@@ -355,6 +359,16 @@ func consume_return_position() -> Dictionary:
 	saved_player_position = Vector2.ZERO
 	return result
 
+## Извлекает одноразовую позицию возврата в деревню перед дверью здания и сбрасывает флаг
+func consume_village_return_position() -> Dictionary:
+	var result: Dictionary = {
+		"valid": has_village_return_position,
+		"position": village_return_position
+	}
+	has_village_return_position = false
+	village_return_position = Vector2.ZERO
+	return result
+
 ## Проверяет, побежден ли ранее одноразовый энкаунтер с указанным ключом
 func is_encounter_defeated(encounter_id: String) -> bool:
 	var key: String = encounter_id.strip_edges()
@@ -555,9 +569,40 @@ func _switch_to_battle_scene(target_scene_path: String) -> void:
 	get_tree().root.add_child(battle_node)
 	get_tree().current_scene = battle_node
 
-## Переход в локацию Деревня
+## Универсальный вход в здание из деревни с запоминанием точки возврата к его двери
+func enter_building(interior_scene_path: String, return_village_pos: Vector2) -> void:
+	var target_path: String = interior_scene_path.strip_edges()
+	if target_path.is_empty():
+		push_warning("GameManager.enter_building: не указан путь к сцене интерьера.")
+		return
+	village_return_position = return_village_pos
+	has_village_return_position = true
+	has_return_position = false
+	return_player_position = Vector2.ZERO
+	return_scene_path = ""
+	saved_return_scene_path = ""
+	has_saved_player_position = false
+	saved_player_position = Vector2.ZERO
+	call_deferred("_switch_to_scene_path", target_path)
+
+## Универсальный выход из здания обратно в деревню (к сохранённой двери здания)
+func exit_building(target_village_scene_path: String = "res://scenes/village_location.tscn") -> void:
+	var resolved_path: String = target_village_scene_path.strip_edges()
+	if resolved_path.is_empty():
+		resolved_path = village_scene_path
+	current_location_id = "village"
+	has_return_position = false
+	return_player_position = Vector2.ZERO
+	return_scene_path = ""
+	saved_return_scene_path = ""
+	location_changed.emit(current_location_id)
+	call_deferred("_switch_to_village_scene_path", resolved_path)
+
+## Переход в локацию Деревня (совместимый метод)
 func transition_to_village(spawn_pos: Vector2 = Vector2(340.0, 356.0)) -> void:
 	current_location_id = "village"
+	village_return_position = spawn_pos
+	has_village_return_position = true
 	saved_player_position = spawn_pos
 	has_saved_player_position = true
 	has_return_position = false
@@ -567,9 +612,11 @@ func transition_to_village(spawn_pos: Vector2 = Vector2(340.0, 356.0)) -> void:
 	location_changed.emit(current_location_id)
 	call_deferred("_switch_to_village_scene")
 
-## Возврат в стартовую локацию (Дом героя)
+## Возврат в стартовую локацию (Дом героя, совместимый метод)
 func transition_to_home(spawn_pos: Vector2 = Vector2(640.0, 265.0)) -> void:
 	current_location_id = "home"
+	village_return_position = Vector2(340.0, 356.0)
+	has_village_return_position = true
 	saved_player_position = spawn_pos
 	has_saved_player_position = true
 	has_return_position = false
@@ -578,6 +625,20 @@ func transition_to_home(spawn_pos: Vector2 = Vector2(640.0, 265.0)) -> void:
 	saved_return_scene_path = ""
 	location_changed.emit(current_location_id)
 	call_deferred("_switch_to_home_scene")
+
+func _switch_to_scene_path(target_path: String) -> void:
+	if ResourceLoader.exists(target_path):
+		var err: Error = get_tree().change_scene_to_file(target_path)
+		if err != OK:
+			push_error("GameManager: ошибка переключения на сцену %s (код %d)" % [target_path, int(err)])
+	else:
+		push_error("GameManager: сцена не найдена по пути: " + target_path)
+
+func _switch_to_village_scene_path(target_path: String) -> void:
+	if ResourceLoader.exists(target_path):
+		get_tree().change_scene_to_file(target_path)
+		return
+	_switch_to_village_scene()
 
 func _switch_to_village_scene() -> void:
 	if ResourceLoader.exists(village_scene_path):

@@ -78,13 +78,21 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	log_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
 	top_log_panel.add_child(log_lbl)
 	
-	# 3. Боевая арена (y = 26..274, высота 248 px)
+	# 3. Боевая арена (y = 26..274, высота 248 px) внутри отдельного контейнера для тряски
+	var arena_container: Control = Control.new()
+	arena_container.name = "ArenaContainer"
+	arena_container.position = Vector2.ZERO
+	arena_container.size = Vector2(VIEWPORT_W, 276.0)
+	arena_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	arena_container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	root.add_child(arena_container)
+	
 	var arena_sky: ColorRect = ColorRect.new()
 	arena_sky.name = "ArenaFloor"
 	arena_sky.position = Vector2(4.0, 26.0)
 	arena_sky.size = Vector2(632.0, 248.0)
 	arena_sky.color = Color(0.07, 0.09, 0.15, 1.0)
-	root.add_child(arena_sky)
+	arena_container.add_child(arena_sky)
 	
 	var arena_bg_tex: Texture2D = load_texture_safe(ARENA_BG_PATH)
 	var arena_bg_rect: TextureRect = TextureRect.new()
@@ -98,7 +106,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arena_bg_rect.texture = arena_bg_tex
 	arena_bg_rect.visible = arena_bg_tex != null
-	root.add_child(arena_bg_rect)
+	arena_container.add_child(arena_bg_rect)
 	
 	var arena_dim_overlay: ColorRect = ColorRect.new()
 	arena_dim_overlay.name = "ArenaDimOverlay"
@@ -107,7 +115,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_dim_overlay.color = Color(0.05, 0.08, 0.14, 0.22)
 	arena_dim_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arena_dim_overlay.visible = arena_bg_tex != null
-	root.add_child(arena_dim_overlay)
+	arena_container.add_child(arena_dim_overlay)
 	
 	var arena_horizon: ColorRect = ColorRect.new()
 	arena_horizon.name = "ArenaHorizon"
@@ -115,7 +123,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_horizon.size = Vector2(628.0, 132.0)
 	arena_horizon.color = Color(0.11, 0.13, 0.20, 1.0)
 	arena_horizon.visible = arena_bg_tex == null
-	root.add_child(arena_horizon)
+	arena_container.add_child(arena_horizon)
 	
 	var arena_ground: ColorRect = ColorRect.new()
 	arena_ground.name = "ArenaGroundBand"
@@ -123,7 +131,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_ground.size = Vector2(628.0, 58.0)
 	arena_ground.color = Color(0.14, 0.16, 0.23, 0.85)
 	arena_ground.visible = arena_bg_tex == null
-	root.add_child(arena_ground)
+	arena_container.add_child(arena_ground)
 	
 	var arena_outer_border: ReferenceRect = ReferenceRect.new()
 	arena_outer_border.name = "ArenaOuterOutline"
@@ -132,7 +140,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_outer_border.border_color = InventoryVisualFactory.OUTLINE_DARK
 	arena_outer_border.border_width = 1.0
 	arena_outer_border.editor_only = false
-	root.add_child(arena_outer_border)
+	arena_container.add_child(arena_outer_border)
 	
 	var arena_border: ReferenceRect = ReferenceRect.new()
 	arena_border.name = "ArenaBorder"
@@ -141,7 +149,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	arena_border.border_color = InventoryVisualFactory.IRON_MID
 	arena_border.border_width = 2.0
 	arena_border.editor_only = false
-	root.add_child(arena_border)
+	arena_container.add_child(arena_border)
 	
 	var arena_inner_highlight: ReferenceRect = ReferenceRect.new()
 	arena_inner_highlight.name = "ArenaInnerHighlight"
@@ -155,7 +163,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	)
 	arena_inner_highlight.border_width = 1.0
 	arena_inner_highlight.editor_only = false
-	root.add_child(arena_inner_highlight)
+	arena_container.add_child(arena_inner_highlight)
 	
 	# 3a. Левая зона арены: 4 спрайта бойцов отряда
 	var party_arena_root: Control = Control.new()
@@ -163,7 +171,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	party_arena_root.position = Vector2.ZERO
 	party_arena_root.size = Vector2(276.0, 274.0)
 	party_arena_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(party_arena_root)
+	arena_container.add_child(party_arena_root)
 	
 	var party_arena_slots: Array[Dictionary] = []
 	for idx: int in range(MAX_PARTY_CARDS):
@@ -185,7 +193,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	telegraph_banner.modulate = Color(1.0, 0.52, 0.24, 1.0)
 	_apply_pixel_outline(telegraph_banner, 1)
 	telegraph_banner.visible = false
-	root.add_child(telegraph_banner)
+	arena_container.add_child(telegraph_banner)
 	
 	var enemy_header: PanelContainer = PanelContainer.new()
 	enemy_header.name = "EnemyHeaderPanel"
@@ -193,7 +201,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	enemy_header.size = Vector2(184.0, 34.0)
 	enemy_header.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	enemy_header.add_theme_stylebox_override("panel", InventoryVisualFactory.get_header_metal_style())
-	root.add_child(enemy_header)
+	arena_container.add_child(enemy_header)
 	
 	var enemy_header_vbox: VBoxContainer = VBoxContainer.new()
 	enemy_header_vbox.add_theme_constant_override("separation", 2)
@@ -215,10 +223,12 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 		11.0,
 		InventoryVisualFactory.BAR_HP,
 		InventoryVisualFactory.TEXT_GOLD,
-		8
+		8,
+		true
 	)
 	enemy_header_vbox.add_child(enemy_hp_pair["row"] as Control)
 	var enemy_hp_bar: ProgressBar = enemy_hp_pair["bar"] as ProgressBar
+	var enemy_hp_trail_bar: ProgressBar = enemy_hp_pair["trail_bar"] as ProgressBar
 	var enemy_hp_lbl: Label = enemy_hp_pair["label"] as Label
 	
 	var enemy_shadow: TextureRect = TextureRect.new()
@@ -230,7 +240,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	enemy_shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	enemy_shadow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	enemy_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(enemy_shadow)
+	arena_container.add_child(enemy_shadow)
 	
 	var enemy_visual: TextureRect = TextureRect.new()
 	enemy_visual.name = "EnemyVisualRect"
@@ -240,7 +250,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	enemy_visual.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	enemy_visual.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	enemy_visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(enemy_visual)
+	arena_container.add_child(enemy_visual)
 	
 	var enemy_fallback: ColorRect = ColorRect.new()
 	enemy_fallback.name = "EnemyFallbackRect"
@@ -265,7 +275,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	enemy_info_vbox.size = Vector2(116.0, 116.0)
 	enemy_info_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	enemy_info_vbox.add_theme_constant_override("separation", 3)
-	root.add_child(enemy_info_vbox)
+	arena_container.add_child(enemy_info_vbox)
 	
 	var enemy_parts_lbl: Label = Label.new()
 	enemy_parts_lbl.name = "EnemyPartsLabel"
@@ -374,6 +384,16 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 	qte_slot.visible = false
 	qte_panel.add_child(qte_slot)
 	
+	# 8. Слой всплывающих цифр урона, критов, лечения и статусов поверх всего UI
+	var floating_layer: Control = Control.new()
+	floating_layer.name = "FloatingTextLayer"
+	floating_layer.position = Vector2.ZERO
+	floating_layer.size = Vector2(VIEWPORT_W, VIEWPORT_H)
+	floating_layer.z_index = 40
+	floating_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	floating_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	root.add_child(floating_layer)
+	
 	var first_card: Dictionary = party_cards[0]
 	return {
 		"attack_button": attack_btn,
@@ -387,10 +407,13 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 		"sub_menu_container": sub_menu,
 		"qte_backdrop_panel": qte_panel,
 		"qte_slot_container": qte_slot,
+		"arena_container": arena_container,
+		"floating_text_layer": floating_layer,
 		"party_cards": party_cards,
 		"party_arena_slots": party_arena_slots,
 		"player_name_label": first_card["name_label"],
 		"player_hp_bar": first_card["hp_bar"],
+		"player_hp_trail_bar": first_card["hp_trail_bar"],
 		"player_hp_label": first_card["hp_label"],
 		"working_resource_bar": first_card["res_bar"],
 		"working_resource_value_label": first_card["res_label"],
@@ -399,6 +422,7 @@ static func build_sandbox_ui(root: Control) -> Dictionary:
 		"player_statuses_label": first_card["status_label"],
 		"enemy_name_label": enemy_name_lbl,
 		"enemy_hp_bar": enemy_hp_bar,
+		"enemy_hp_trail_bar": enemy_hp_trail_bar,
 		"enemy_hp_label": enemy_hp_lbl,
 		"enemy_parts_label": enemy_parts_lbl,
 		"enemy_statuses_label": enemy_statuses_lbl,
@@ -669,14 +693,15 @@ static func _create_party_member_card(index: int, card_x: float) -> Dictionary:
 	_apply_pixel_outline(name_lbl, 1)
 	right_vbox.add_child(name_lbl)
 	
-	# 1. Шкала HP
+	# 1. Шкала HP (с промежуточным слоем шлейфа урона)
 	var hp_pair: Dictionary = _create_labeled_overlay_bar(
 		"HP",
 		"HP",
 		11.0,
 		Color(0.22, 0.78, 0.34, 1.0),
 		InventoryVisualFactory.TEXT_PRIMARY,
-		7
+		7,
+		true
 	)
 	right_vbox.add_child(hp_pair["row"] as Control)
 	
@@ -712,6 +737,7 @@ static func _create_party_member_card(index: int, card_x: float) -> Dictionary:
 		"name_label": name_lbl,
 		"status_label": status_lbl,
 		"hp_bar": hp_pair["bar"],
+		"hp_trail_bar": hp_pair["trail_bar"],
 		"hp_label": hp_pair["label"],
 		"res_tag_label": res_pair["tag_label"],
 		"res_bar": res_pair["bar"],
@@ -726,7 +752,8 @@ static func _create_labeled_overlay_bar(
 	p_bar_height: float,
 	fill_col: Color,
 	tag_col: Color,
-	font_size: int = 7
+	font_size: int = 7,
+	enable_damage_trail: bool = false
 ) -> Dictionary:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.name = p_prefix + "Row"
@@ -754,9 +781,23 @@ static func _create_labeled_overlay_bar(
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(holder)
 	
+	var trail_bar: ProgressBar = null
+	if enable_damage_trail:
+		trail_bar = _create_bar(p_prefix + "DamageTrailBar", Vector2.ZERO, Vector2(72.0, p_bar_height), Color("#ffd29d"))
+		trail_bar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		trail_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(trail_bar)
+	
 	var bar: ProgressBar = _create_bar(p_prefix + "Bar", Vector2.ZERO, Vector2(72.0, p_bar_height), fill_col)
 	bar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if enable_damage_trail:
+		var empty_bg: StyleBoxEmpty = StyleBoxEmpty.new()
+		empty_bg.content_margin_left = 2.0
+		empty_bg.content_margin_right = 2.0
+		empty_bg.content_margin_top = 2.0
+		empty_bg.content_margin_bottom = 2.0
+		bar.add_theme_stylebox_override("background", empty_bg)
 	holder.add_child(bar)
 	
 	var lbl: Label = Label.new()
@@ -771,7 +812,7 @@ static func _create_labeled_overlay_bar(
 	_apply_pixel_outline(lbl, 1)
 	holder.add_child(lbl)
 	
-	return {"row": row, "tag_label": tag_lbl, "bar": bar, "label": lbl}
+	return {"row": row, "tag_label": tag_lbl, "bar": bar, "trail_bar": trail_bar, "label": lbl}
 
 static func _create_compact_overlay_bar(
 	p_prefix: String,

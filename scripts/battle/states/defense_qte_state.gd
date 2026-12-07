@@ -9,6 +9,8 @@ var _is_parry_stance_qte: bool = false
 var _active_qte_config: QTEConfigData = null
 var _cover_damage_scale: float = 1.0
 var _pre_logs: PackedStringArray = PackedStringArray()
+var _is_active: bool = false
+var _sequence_token: int = 0
 
 func get_state_id() -> StringName:
 	return &"defense_qte"
@@ -17,6 +19,9 @@ func enter() -> void:
 	if _context == null:
 		return
 	
+	_is_active = true
+	_sequence_token += 1
+	var token: int = _sequence_token
 	_waiting_for_qte = false
 	_has_defense_qte = false
 	_is_parry_stance_qte = false
@@ -45,10 +50,26 @@ func enter() -> void:
 		var counter_power: int = maxi(4, roundi(float(target.get_effective_attack()) * 0.75))
 		var counter_res: Dictionary = attacker.take_damage(counter_power)
 		var dealt_counter: int = int(counter_res.get("damage_taken", 0))
-		if attacker.is_alive():
+		var applied_unbalanced: bool = attacker.is_alive()
+		if applied_unbalanced:
 			attacker.apply_status(BattleTypes.StatusType.UNBALANCED, 1, target.runtime_id)
 		_cover_damage_scale *= 0.65
 		_pre_logs.append("⚡ %s встречает выпад на дистанции: %d урона врагу!" % [target.display_name, dealt_counter])
+		if _context.ui != null:
+			var target_idx: int = maxi(0, _context.player_party.find(target))
+			var attacker_idx: int = maxi(0, _context.enemy_party.find(attacker))
+			var counter_ev: Dictionary = {
+				"target_index": attacker_idx,
+				"damage": dealt_counter,
+				"is_crit": false,
+				"missed": false,
+				"heavy_hit": dealt_counter >= maxi(25, roundi(float(attacker.max_hp) * 0.25)),
+				"status_type": int(BattleTypes.StatusType.UNBALANCED) if applied_unbalanced else -1,
+				"status_text": "ПОТЕРЯ РАВНОВЕСИЯ" if applied_unbalanced else ""
+			}
+			await _context.ui.play_attack_impact(target_idx, true, [attacker_idx], [counter_ev], Callable(self, "_refresh_ui"))
+			if not _is_active or token != _sequence_token:
+				return
 		if not attacker.is_alive():
 			_refresh_ui()
 			log_requested.emit(" ".join(_pre_logs))
@@ -81,6 +102,8 @@ func enter() -> void:
 	_resolve_enemy_attack(1.0, "", 0)
 
 func exit() -> void:
+	_is_active = false
+	_sequence_token += 1
 	_waiting_for_qte = false
 	_has_defense_qte = false
 	_is_parry_stance_qte = false
@@ -128,6 +151,10 @@ func _resolve_enemy_attack(def_mult: float, qte_tier: String, ham_delta: int) ->
 	if attacker == null or skill == null or target == null:
 		_advance_after_enemy_attack()
 		return
+	var token: int = _sequence_token
+	var attacker_idx: int = maxi(0, _context.enemy_party.find(attacker))
+	var is_player_target: bool = _context.player_party.has(target)
+	var target_idx: int = maxi(0, _context.player_party.find(target)) if is_player_target else maxi(0, _context.enemy_party.find(target))
 	
 	var logs: PackedStringArray = PackedStringArray()
 	for pre_msg: String in _pre_logs:
@@ -155,8 +182,29 @@ func _resolve_enemy_attack(def_mult: float, qte_tier: String, ham_delta: int) ->
 			attacker.display_name,
 			riposte_dmg
 		])
-		_refresh_ui()
 		log_requested.emit(" ".join(logs))
+		if _context.ui != null:
+			var parry_ev: Dictionary = {
+				"target_index": target_idx,
+				"damage": taken_parry,
+				"is_blocked": true,
+				"block_ratio": parry_ratio,
+				"extra_text": "ПАРИРОВАНИЕ!",
+				"extra_style": "block"
+			}
+			await _context.ui.play_attack_impact(attacker_idx, false, [target_idx], [parry_ev], Callable(self, "_refresh_ui"))
+			if not _is_active or token != _sequence_token:
+				return
+			var riposte_ev: Dictionary = {
+				"target_index": attacker_idx,
+				"damage": riposte_dmg,
+				"is_crit": def_mult >= 1.4,
+				"heavy_hit": riposte_dmg >= maxi(25, roundi(float(attacker.max_hp) * 0.25))
+			}
+			await _context.ui.play_attack_impact(target_idx, true, [attacker_idx], [riposte_ev], Callable(self, "_refresh_ui"))
+			if not _is_active or token != _sequence_token:
+				return
+		_refresh_ui()
 		_advance_after_enemy_attack()
 		return
 	
@@ -173,8 +221,15 @@ func _resolve_enemy_attack(def_mult: float, qte_tier: String, ham_delta: int) ->
 	
 	if bool(calc.get("missed_by_blind", false)):
 		logs.append("%s промахивается по %s из-за ослепления!" % [attacker.display_name, target.display_name])
-		_refresh_ui()
 		log_requested.emit(" ".join(logs))
+		if _context.ui != null:
+			var miss_ev: Dictionary = {"target_index": target_idx, "missed": true}
+			var use_player_attacker_flag: bool = not is_player_target
+			var use_attacker_idx: int = -1 if not is_player_target else attacker_idx
+			await _context.ui.play_attack_impact(use_attacker_idx, use_player_attacker_flag, [target_idx], [miss_ev], Callable(self, "_refresh_ui"))
+			if not _is_active or token != _sequence_token:
+				return
+		_refresh_ui()
 		_advance_after_enemy_attack()
 		return
 	
@@ -222,13 +277,18 @@ func _resolve_enemy_attack(def_mult: float, qte_tier: String, ham_delta: int) ->
 		eihwaz_tag
 	])
 	
+	var applied_status_type: int = -1
+	var applied_status_text: String = ""
 	if _has_defense_qte and skill.qte_config != null and skill.qte_config.apply_status_on_fail and def_mult <= 0.5 and target.is_alive():
 		target.apply_status(
 			skill.qte_config.fail_status_to_apply,
 			skill.qte_config.fail_status_duration,
 			attacker.runtime_id
 		)
-		logs.append("%s получает статус %s!" % [target.display_name, BattleTypes.get_status_display_name(skill.qte_config.fail_status_to_apply)])
+		var fail_st_name: String = BattleTypes.get_status_display_name(skill.qte_config.fail_status_to_apply)
+		logs.append("%s получает статус %s!" % [target.display_name, fail_st_name])
+		applied_status_type = int(skill.qte_config.fail_status_to_apply)
+		applied_status_text = fail_st_name.to_upper()
 	elif skill.applies_status and actual_dmg > 0 and target.is_alive() and randf() <= skill.status_apply_chance:
 		target.apply_status(
 			skill.status_to_apply,
@@ -239,10 +299,38 @@ func _resolve_enemy_attack(def_mult: float, qte_tier: String, ham_delta: int) ->
 			skill.status_stacks_to_apply,
 			skill.status_is_permanent
 		)
-		logs.append("%s получает статус %s!" % [target.display_name, BattleTypes.get_status_display_name(skill.status_to_apply)])
+		var hit_st_name: String = BattleTypes.get_status_display_name(skill.status_to_apply)
+		logs.append("%s получает статус %s!" % [target.display_name, hit_st_name])
+		applied_status_type = int(skill.status_to_apply)
+		applied_status_text = hit_st_name.to_upper()
 	
-	_refresh_ui()
 	log_requested.emit(" ".join(logs))
+	if _context.ui != null:
+		var any_block: bool = (
+			bool(calc.get("was_blocked", false))
+			or bool(calc.get("shield_full_proc", false))
+			or bool(calc.get("shield_nullified_breath", false))
+		)
+		var hit_ev: Dictionary = {
+			"target_index": target_idx,
+			"damage": actual_dmg,
+			"is_crit": bool(calc.get("is_crit", false)),
+			"missed": false,
+			"is_blocked": any_block,
+			"block_ratio": float(calc.get("block_ratio", 0.0)),
+			"guard_broken": bool(calc.get("guard_broken", false)),
+			"absorbed": absorbed_barrier,
+			"heavy_hit": actual_dmg >= maxi(22, roundi(float(target.max_hp) * 0.28)),
+			"status_type": applied_status_type,
+			"status_text": applied_status_text
+		}
+		if is_player_target:
+			await _context.ui.play_attack_impact(attacker_idx, false, [target_idx], [hit_ev], Callable(self, "_refresh_ui"))
+		else:
+			await _context.ui.play_attack_impact(-1, true, [target_idx], [hit_ev], Callable(self, "_refresh_ui"))
+		if not _is_active or token != _sequence_token:
+			return
+	_refresh_ui()
 	_advance_after_enemy_attack()
 
 func _advance_after_enemy_attack() -> void:

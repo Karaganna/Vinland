@@ -1,0 +1,290 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/interior_location.gd" id="1_interior"]
+[ext_resource type="PackedScene" uid="uid://bguj3ng2ol4p0" path="res://scenes/Player.tscn" id="2_player"]
+[ext_resource type="Script" uid="uid://bg8h5dn4gal2d" path="res://scripts/player.gd" id="3_player_script"]
+[ext_resource type="Script" path="res://scripts/scene_door_trigger.gd" id="4_door"]
+[ext_resource type="Script" uid="uid://bgilyfwtpg48j" path="res://scripts/interactable_object.gd" id="5_interactable"]
+[ext_resource type="Script" path="res://scripts/visuals/flickering_light_2d.gd" id="6_light"]
+[ext_resource type="Texture2D" path="res://assets/locations/interiors/blacksmith_interior.jpg" id="7_room_tex"]
+
+[sub_resource type="RectangleShape2D" id="Rect_top_wall"]
+size = Vector2(960, 186)
+
+[sub_resource type="RectangleShape2D" id="Rect_side_wall"]
+size = Vector2(48, 540)
+
+[sub_resource type="RectangleShape2D" id="Rect_bottom_side"]
+size = Vector2(434, 104)
+
+[sub_resource type="RectangleShape2D" id="Rect_bottom_stop"]
+size = Vector2(92, 34)
+
+[sub_resource type="RectangleShape2D" id="Rect_forge_bellows"]
+size = Vector2(250, 66)
+
+[sub_resource type="RectangleShape2D" id="Rect_coal_box"]
+size = Vector2(70, 32)
+
+[sub_resource type="RectangleShape2D" id="Rect_anvil_barrel"]
+size = Vector2(152, 90)
+
+[sub_resource type="RectangleShape2D" id="Rect_left_wood"]
+size = Vector2(78, 188)
+
+[sub_resource type="RectangleShape2D" id="Rect_bottom_left_bars"]
+size = Vector2(182, 32)
+
+[sub_resource type="RectangleShape2D" id="Rect_grindstone"]
+size = Vector2(90, 60)
+
+[sub_resource type="RectangleShape2D" id="Rect_workbench"]
+size = Vector2(190, 88)
+
+[sub_resource type="RectangleShape2D" id="Rect_right_top_barrels"]
+size = Vector2(96, 40)
+
+[sub_resource type="RectangleShape2D" id="Rect_right_crate"]
+size = Vector2(48, 54)
+
+[sub_resource type="RectangleShape2D" id="Rect_bottom_right_scrap"]
+size = Vector2(214, 40)
+
+[sub_resource type="RectangleShape2D" id="Rect_exit_door"]
+size = Vector2(88, 44)
+
+[sub_resource type="RectangleShape2D" id="Rect_interact_anvil"]
+size = Vector2(124, 40)
+
+[sub_resource type="RectangleShape2D" id="Rect_interact_forge"]
+size = Vector2(110, 36)
+
+[node name="BlacksmithInterior" type="Node2D"]
+script = ExtResource("1_interior")
+location_id = "blacksmith"
+room_size = Vector2(960, 540)
+spawn_position = Vector2(480, 386)
+player_visual_scale = Vector2(1.45, 1.45)
+ambient_tint = Color(0.62, 0.56, 0.54, 1)
+
+[node name="BackgroundVoid" type="ColorRect" parent="."]
+offset_right = 960.0
+offset_bottom = 540.0
+mouse_filter = 2
+color = Color(0.04, 0.03, 0.035, 1)
+
+[node name="RoomBackground" type="Sprite2D" parent="."]
+texture_filter = 1
+scale = Vector2(0.35714287, 0.35714287)
+texture = ExtResource("7_room_tex")
+centered = false
+
+[node name="RoomCollisions" type="StaticBody2D" parent="."]
+
+[node name="TopWall" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(480, 93)
+shape = SubResource("Rect_top_wall")
+
+[node name="LeftWall" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(24, 270)
+shape = SubResource("Rect_side_wall")
+
+[node name="RightWall" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(936, 270)
+shape = SubResource("Rect_side_wall")
+
+[node name="BottomWallLeft" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(217, 488)
+shape = SubResource("Rect_bottom_side")
+
+[node name="BottomWallRight" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(743, 488)
+shape = SubResource("Rect_bottom_side")
+
+[node name="BottomExitStop" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(480, 523)
+shape = SubResource("Rect_bottom_stop")
+
+[node name="ForgeAndBellows" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(193, 193)
+shape = SubResource("Rect_forge_bellows")
+
+[node name="CoalBox" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(353, 202)
+shape = SubResource("Rect_coal_box")
+
+[node name="AnvilAndQuenchBarrel" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(252, 311)
+shape = SubResource("Rect_anvil_barrel")
+
+[node name="LeftWoodAndBars" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(87, 342)
+shape = SubResource("Rect_left_wood")
+
+[node name="BottomLeftIronBars" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(217, 420)
+shape = SubResource("Rect_bottom_left_bars")
+
+[node name="Grindstone" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(603, 296)
+shape = SubResource("Rect_grindstone")
+
+[node name="Workbench" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(755, 280)
+shape = SubResource("Rect_workbench")
+
+[node name="RightTopBarrels" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(864, 206)
+shape = SubResource("Rect_right_top_barrels")
+
+[node name="RightCrate" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(888, 369)
+shape = SubResource("Rect_right_crate")
+
+[node name="BottomRightScrap" type="CollisionShape2D" parent="RoomCollisions"]
+position = Vector2(805, 416)
+shape = SubResource("Rect_bottom_right_scrap")
+
+[node name="Interactables" type="Node2D" parent="."]
+
+[node name="AnvilInteractable" type="Area2D" parent="Interactables"]
+position = Vector2(252, 372)
+script = ExtResource("5_interactable")
+object_id = "blacksmith_anvil"
+display_name = "Наковальня"
+prompt_text = "[E] Осмотреть наковальню"
+interaction_lines = Array[String](["Массивная наковальня из тёмного железа хранит следы сотен ударов молота.", "Рядом стоит дубовая кадка с ледяной водой для закалки клинков."])
+interaction_size = Vector2(124, 40)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Interactables/AnvilInteractable"]
+shape = SubResource("Rect_interact_anvil")
+
+[node name="ForgeHearthInteractable" type="Area2D" parent="Interactables"]
+position = Vector2(240, 240)
+script = ExtResource("5_interactable")
+object_id = "blacksmith_forge"
+display_name = "Кузнечный горн"
+prompt_text = "[E] Подойти к горну"
+interaction_lines = Array[String](["Угли в каменном горне полыхают ровным жаром — кожаные меха недавно раздували пламя.", "Здесь можно выковать и укрепить снаряжение перед дальней дорогой."])
+interaction_size = Vector2(110, 36)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Interactables/ForgeHearthInteractable"]
+shape = SubResource("Rect_interact_forge")
+
+[node name="Triggers" type="Node2D" parent="."]
+
+[node name="ExitDoorTrigger" type="Area2D" parent="Triggers"]
+position = Vector2(480, 476)
+script = ExtResource("4_door")
+target_scene_path = "res://scenes/village_location.tscn"
+is_exit_to_village = true
+custom_return_village_pos = Vector2(344, 690)
+grace_seconds = 0.45
+trigger_size = Vector2(88, 44)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Triggers/ExitDoorTrigger"]
+shape = SubResource("Rect_exit_door")
+
+[node name="Lights" type="Node2D" parent="."]
+
+[node name="ForgeFireLight" type="Node2D" parent="Lights"]
+position = Vector2(238, 166)
+script = ExtResource("6_light")
+light_color = Color(1, 0.423529, 0.141176, 1)
+base_energy = 1.75
+base_scale = 3.6
+energy_amplitude = 0.24
+scale_amplitude = 0.15
+flicker_speed = 5.6
+phase_offset = 0.4
+halo_alpha = 0.25
+enable_embers = true
+ember_amount = 12
+ember_emission_radius = 16.0
+
+[node name="WorkbenchBrazierLight" type="Node2D" parent="Lights"]
+position = Vector2(816, 232)
+script = ExtResource("6_light")
+light_color = Color(1, 0.454902, 0.156863, 1)
+base_energy = 0.9
+base_scale = 1.5
+energy_amplitude = 0.14
+scale_amplitude = 0.07
+flicker_speed = 5.1
+phase_offset = 1.8
+halo_alpha = 0.2
+enable_embers = true
+ember_amount = 5
+ember_emission_radius = 8.0
+
+[node name="WallLanternLeft" type="Node2D" parent="Lights"]
+position = Vector2(75, 100)
+script = ExtResource("6_light")
+light_color = Color(1, 0.705882, 0.282353, 1)
+base_energy = 0.9
+base_scale = 1.8
+energy_amplitude = 0.05
+scale_amplitude = 0.02
+flicker_speed = 2.8
+phase_offset = 0.9
+halo_alpha = 0.19
+
+[node name="WallLanternTopRight" type="Node2D" parent="Lights"]
+position = Vector2(885, 100)
+script = ExtResource("6_light")
+light_color = Color(1, 0.705882, 0.282353, 1)
+base_energy = 0.9
+base_scale = 1.8
+energy_amplitude = 0.05
+scale_amplitude = 0.02
+flicker_speed = 2.6
+phase_offset = 2.7
+halo_alpha = 0.19
+
+[node name="WallLanternMidRight" type="Node2D" parent="Lights"]
+position = Vector2(892, 290)
+script = ExtResource("6_light")
+light_color = Color(1, 0.705882, 0.282353, 1)
+base_energy = 1.0
+base_scale = 2.0
+energy_amplitude = 0.05
+scale_amplitude = 0.02
+flicker_speed = 2.9
+phase_offset = 4.1
+halo_alpha = 0.19
+
+[node name="EntranceTorchLeft" type="Node2D" parent="Lights"]
+position = Vector2(418, 456)
+script = ExtResource("6_light")
+light_color = Color(1, 0.54902, 0.188235, 1)
+base_energy = 1.05
+base_scale = 1.8
+energy_amplitude = 0.14
+scale_amplitude = 0.07
+flicker_speed = 5.0
+phase_offset = 1.3
+halo_alpha = 0.21
+
+[node name="EntranceTorchRight" type="Node2D" parent="Lights"]
+position = Vector2(538, 456)
+script = ExtResource("6_light")
+light_color = Color(1, 0.54902, 0.188235, 1)
+base_energy = 1.05
+base_scale = 1.8
+energy_amplitude = 0.14
+scale_amplitude = 0.07
+flicker_speed = 5.2
+phase_offset = 3.5
+halo_alpha = 0.21
+
+[node name="Player" parent="." instance=ExtResource("2_player")]
+position = Vector2(480, 386)
+script = ExtResource("3_player_script")
+
+[node name="Camera2D" type="Camera2D" parent="Player"]
+process_callback = 0
+limit_left = 0
+limit_top = 0
+limit_right = 960
+limit_bottom = 540
+editor_draw_limits = true

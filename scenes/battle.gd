@@ -4,16 +4,24 @@ extends Node2D
 
 const MAP_WIDTH: float = 1280.0
 const MAP_HEIGHT: float = 783.0
-const LOCATION_TEXTURE_PATH: String = "res://assets/locations/home.png"
+const LOCATION_TEXTURE_PATH: String = "res://assets/locations/interiors/home.png"
+const SHADOW_TEX_WIDTH: int = 64
+const SHADOW_TEX_HEIGHT: int = 32
+const SHADOW_BASE_COLOR: Color = Color(0.047058824, 0.0627451, 0.14117648, 1.0)
+const SHADOW_MAX_ALPHA: float = 0.42
 
 ## Идентификатор локации для привязки фона боевой арены
 @export var location_id: String = "home"
-## Начальная точка появления игрока у камина
+## Начальная точка появления игрока у камина (при старте игры по F5)
 @export var default_spawn_position: Vector2 = Vector2(640.0, 265.0)
-## Масштаб персонажа под пропорции интерьера дома (спрайты 64x64 -> 128px)
-@export var player_visual_scale: Vector2 = Vector2(2.0, 2.0)
+## Точка появления игрока над нижним дверным ковриком при входе из деревни
+@export var entry_spawn_position: Vector2 = Vector2(640.0, 580.0)
+## Масштаб персонажа под пропорции интерьера 1280x783 (согласован с 1.45x для 960x540)
+@export var player_visual_scale: Vector2 = Vector2(1.95, 1.95)
 ## Скорость передвижения персонажа в доме
 @export var player_move_speed: float = 180.0
+## Защита от мгновенного повторного срабатывания выхода на пороге (сек)
+@export_range(0.0, 2.0, 0.05) var entry_grace_seconds: float = 0.45
 ## Отображать ли контуры невидимых стен и зон для отладки
 @export var debug_show_invisible_walls: bool = false
 ## Включать ли случайные битвы прямо в этой локации (в доме отключено по умолчанию)
@@ -30,6 +38,7 @@ const LOCATION_TEXTURE_PATH: String = "res://assets/locations/home.png"
 @onready var player: Player = $Player
 var _inventory_overlay: InventoryMenuOverlay = null
 var _ambient_modulate: CanvasModulate = null
+var _contact_shadow_texture: ImageTexture = null
 
 ## Прямоугольники коллизий стен и мебели в доме (1280x783)
 const WALL_RECTS: Array[Rect2] = [
@@ -68,6 +77,7 @@ func _ready() -> void:
 	_setup_invisible_walls()
 	_setup_player_and_camera()
 	_handle_return_from_battle()
+	_setup_player_contact_shadow()
 	_setup_inventory_overlay()
 	_setup_house_interactables()
 	_setup_exit_to_village()
@@ -112,7 +122,11 @@ func _setup_map_visuals() -> void:
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	if ResourceLoader.exists(LOCATION_TEXTURE_PATH):
 		var tex: Texture2D = load(LOCATION_TEXTURE_PATH) as Texture2D
-		sprite.texture = tex
+		if tex != null:
+			sprite.texture = tex
+			var tex_size: Vector2 = tex.get_size()
+			if tex_size.x > 0.0 and tex_size.y > 0.0:
+				sprite.scale = Vector2(MAP_WIDTH / tex_size.x, MAP_HEIGHT / tex_size.y)
 
 ## Процедурная расстановка невидимых стен по всей карте дома
 func _setup_invisible_walls() -> void:
@@ -153,9 +167,15 @@ func _setup_player_and_camera() -> void:
 		camera.limit_bottom = int(MAP_HEIGHT)
 		camera.editor_draw_limits = true
 	
-	# Помещаем героя у камина при старте, если нет сохраненной позиции
+	# При входе из деревни ставим героя над нижним ковриком лицом вверх; при первом запуске (F5) — у камина
 	if not player.restored_position_on_ready and not GameManager.has_saved_player_position and not GameManager.has_return_position:
-		player.global_position = default_spawn_position
+		if GameManager.has_village_return_position:
+			player.global_position = entry_spawn_position
+			player.set_facing_direction("up")
+		else:
+			player.global_position = default_spawn_position
+			player.set_facing_direction("down")
+		player.unlock_movement()
 
 ## Восстанавливает позицию игрока и разблокирует управление при возврате
 func _handle_return_from_battle() -> void:
@@ -223,22 +243,71 @@ func _on_house_object_interacted(_p: Player, _object_id: String) -> void:
 
 ## Зона выхода из дома снизу -> переносит игрока в Деревню
 func _setup_exit_to_village() -> void:
-	var exit_zone: InteractableObject = InteractableObject.create_interactable(
-		"exit_to_village",
-		"Выход в деревню",
-		Vector2(638.0, 705.0),
-		Vector2(112.0, 70.0),
-		[],
-		"Выход в деревню"
-	)
-	exit_zone.trigger_on_enter = true
-	exit_zone.show_prompt_hint = false
-	exit_zone.debug_show_zone = debug_show_invisible_walls
-	exit_zone.interacted.connect(_on_exit_to_village_entered)
-	add_child(exit_zone)
+	var existing_trigger: SceneDoorTrigger = get_node_or_null("Triggers/ExitDoorTrigger") as SceneDoorTrigger
+	if existing_trigger != null:
+		existing_trigger.target_scene_path = GameManager.village_scene_path
+		existing_trigger.is_exit_to_village = true
+		existing_trigger.custom_return_village_pos = Vector2(340.0, 356.0)
+		existing_trigger.grace_seconds = maxf(existing_trigger.grace_seconds, entry_grace_seconds)
+		existing_trigger.debug_show_zone = debug_show_invisible_walls
+		return
 
-func _on_exit_to_village_entered(_p: Player, _id: String) -> void:
-	GameManager.transition_to_village(Vector2(340.0, 356.0))
+	var triggers_root: Node = get_node_or_null("Triggers")
+	var parent_node: Node = triggers_root if triggers_root != null else self
+	var exit_trigger: SceneDoorTrigger = SceneDoorTrigger.new()
+	exit_trigger.name = "ExitDoorTrigger"
+	exit_trigger.position = Vector2(638.0, 712.0)
+	exit_trigger.trigger_size = Vector2(112.0, 64.0)
+	exit_trigger.target_scene_path = GameManager.village_scene_path
+	exit_trigger.is_exit_to_village = true
+	exit_trigger.custom_return_village_pos = Vector2(340.0, 356.0)
+	exit_trigger.grace_seconds = entry_grace_seconds
+	exit_trigger.debug_show_zone = debug_show_invisible_walls
+	parent_node.add_child(exit_trigger)
+
+func _create_pixel_shadow_texture() -> ImageTexture:
+	if _contact_shadow_texture != null:
+		return _contact_shadow_texture
+	var img: Image = Image.create(SHADOW_TEX_WIDTH, SHADOW_TEX_HEIGHT, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var cx: float = float(SHADOW_TEX_WIDTH) * 0.5
+	var cy: float = float(SHADOW_TEX_HEIGHT) * 0.5
+	var rx: float = cx - 1.0
+	var ry: float = cy - 1.0
+	for py: int in range(SHADOW_TEX_HEIGHT):
+		var dy: float = (float(py) + 0.5 - cy) / ry
+		var dy2: float = dy * dy
+		for px: int in range(SHADOW_TEX_WIDTH):
+			var dx: float = (float(px) + 0.5 - cx) / rx
+			var dist: float = sqrt(dx * dx + dy2)
+			var alpha: float = 0.0
+			if dist <= 0.62:
+				alpha = SHADOW_MAX_ALPHA
+			elif dist <= 0.82:
+				alpha = SHADOW_MAX_ALPHA * 0.65
+			elif dist <= 1.0:
+				alpha = SHADOW_MAX_ALPHA * 0.30
+			if alpha > 0.0:
+				img.set_pixel(px, py, Color(SHADOW_BASE_COLOR.r, SHADOW_BASE_COLOR.g, SHADOW_BASE_COLOR.b, alpha))
+	_contact_shadow_texture = ImageTexture.create_from_image(img)
+	return _contact_shadow_texture
+
+func _setup_player_contact_shadow() -> void:
+	if player == null:
+		return
+	if player.get_node_or_null("ContactShadow") != null:
+		return
+	var shadow_tex: ImageTexture = _create_pixel_shadow_texture()
+	var shadow_sprite: Sprite2D = Sprite2D.new()
+	shadow_sprite.name = "ContactShadow"
+	shadow_sprite.texture = shadow_tex
+	shadow_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	shadow_sprite.centered = true
+	shadow_sprite.position = Vector2(0.0, 27.0)
+	shadow_sprite.scale = Vector2(28.0 / float(SHADOW_TEX_WIDTH), 12.0 / float(SHADOW_TEX_HEIGHT))
+	shadow_sprite.show_behind_parent = true
+	player.add_child(shadow_sprite)
+	player.move_child(shadow_sprite, 0)
 
 ## Боевая зона со случайными битвами (используется только если enable_random_encounters = true)
 func _setup_corridor_battle_zone() -> void:

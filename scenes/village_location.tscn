@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://bg8h5dn4gal2d" path="res://scripts/player.gd" id="3_pscript"]
 [ext_resource type="Script" uid="uid://bgilyfwtpg48j" path="res://scripts/interactable_object.gd" id="5_door"]
 [ext_resource type="Script" uid="uid://bokag18f23lb6" path="res://scripts/battle_zone.gd" id="6_bzone"]
+[ext_resource type="Script" path="res://scripts/scene_door_trigger.gd" id="script_scene_door"]
 [ext_resource type="Texture2D" path="res://assets/locations/village_parts/01_Background_Ground_Water_Dock.png" id="tex_01_bg"]
 [ext_resource type="Texture2D" path="res://assets/locations/village_parts/02_Main_Viking_Hall.png" id="tex_02_hall"]
 [ext_resource type="Texture2D" path="res://assets/locations/village_parts/03_Snowy_Wooden_House.png" id="tex_03_house"]
@@ -33,6 +34,15 @@
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_door"]
 size = Vector2(36, 14)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_longhouse_door"]
+size = Vector2(56, 18)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_blacksmith_door"]
+size = Vector2(44, 16)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_volva_door"]
+size = Vector2(44, 16)
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_bzone"]
 size = Vector2(140, 96)
@@ -262,16 +272,51 @@ polygon = PackedVector2Array(1106, 718, 1170, 718, 1170, 744, 1106, 744)
 
 [node name="HouseDoorTrigger" type="Area2D" parent="Triggers"]
 position = Vector2(340, 330)
-script = ExtResource("5_door")
-object_id = "return_home_door"
-display_name = "Вход в дом"
-prompt_text = "[E] Войти в дом"
-trigger_on_enter = true
-interaction_size = Vector2(36, 14)
-show_prompt_hint = false
+script = ExtResource("script_scene_door")
+target_scene_path = "res://scenes/battle_arena.tscn"
+is_exit_to_village = false
+custom_return_village_pos = Vector2(340, 356)
+grace_seconds = 0.45
+trigger_size = Vector2(36, 14)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Triggers/HouseDoorTrigger"]
 shape = SubResource("RectangleShape2D_door")
+
+[node name="LonghouseDoorTrigger" type="Area2D" parent="Triggers"]
+position = Vector2(846, 334)
+script = ExtResource("script_scene_door")
+target_scene_path = "res://scenes/interiors/longhouse_interior.tscn"
+is_exit_to_village = false
+custom_return_village_pos = Vector2(846, 358)
+grace_seconds = 0.45
+trigger_size = Vector2(56, 18)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Triggers/LonghouseDoorTrigger"]
+shape = SubResource("RectangleShape2D_longhouse_door")
+
+[node name="BlacksmithDoorTrigger" type="Area2D" parent="Triggers"]
+position = Vector2(344, 672)
+script = ExtResource("script_scene_door")
+target_scene_path = "res://scenes/interiors/blacksmith_interior.tscn"
+is_exit_to_village = false
+custom_return_village_pos = Vector2(344, 690)
+grace_seconds = 0.45
+trigger_size = Vector2(44, 16)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Triggers/BlacksmithDoorTrigger"]
+shape = SubResource("RectangleShape2D_blacksmith_door")
+
+[node name="VolvaHouseDoorTrigger" type="Area2D" parent="Triggers"]
+position = Vector2(1320, 342)
+script = ExtResource("script_scene_door")
+target_scene_path = "res://scenes/interiors/volva_house_interior.tscn"
+is_exit_to_village = false
+custom_return_village_pos = Vector2(1320, 364)
+grace_seconds = 0.45
+trigger_size = Vector2(44, 16)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Triggers/VolvaHouseDoorTrigger"]
+shape = SubResource("RectangleShape2D_volva_door")
 
 [node name="TempRedTestBattleZone" type="Area2D" parent="Triggers"]
 position = Vector2(695, 680)
