@@ -10,6 +10,14 @@ const SHADOW_TEX_WIDTH: int = 64
 const SHADOW_TEX_HEIGHT: int = 32
 const SHADOW_BASE_COLOR: Color = Color(0.047058824, 0.0627451, 0.14117648, 1.0)
 const SHADOW_MAX_ALPHA: float = 0.42
+const DEFAULT_VOYAGE_INTRO_LINES: Array[String] = [
+	"Канаты сброшены. Драккар отходит от пирса и берёт курс на открытое море.",
+	"Ветер усиливается, но команда держит вёсла ровно."
+]
+const DEFAULT_VOYAGE_STORM_LINES: Array[String] = [
+	"Небо темнеет на глазах — штормовая волна обрушивается на борт драккара!"
+]
+const DrakkarCutsceneClass = preload("res://scripts/cutscenes/drakkar_voyage_cutscene.gd")
 
 ## Идентификатор локации для привязки фона боевой арены
 @export var location_id: String = "village"
@@ -22,6 +30,8 @@ const SHADOW_MAX_ALPHA: float = 0.42
 @export var enable_random_encounters: bool = false
 ## Показывать и активировать ли тестовую боевую зону на свободной площади
 @export var enable_temp_test_battle_zone: bool = true
+## Показывать ли компактную тестовую панель запуска катсцены отплытия (для проверки по F5)
+@export var enable_voyage_test_hud: bool = true
 ## Защита от случайного срабатывания дверного триггера в первые доли секунды после входа в сцену
 @export_range(0.0, 2.0, 0.05) var door_entry_grace_seconds: float = 0.45
 
@@ -63,6 +73,15 @@ var _splat_shader_material: ShaderMaterial = null
 var _pier_shader_material: ShaderMaterial = null
 var _contact_shadow_texture: ImageTexture = null
 var _ambient_modulate: CanvasModulate = null
+var _drakkar_node: Node2D = null
+var _drakkar_initial_pos: Vector2 = Vector2(1358.0, 853.0)
+var _pier_companion_npc: NPC = null
+var _pier_departure_trigger: InteractableObject = null
+var _active_cutscene: DrakkarCutsceneClass = null
+var _confirm_layer: CanvasLayer = null
+var _confirm_panel: PanelContainer = null
+var _voyage_test_hud_layer: CanvasLayer = null
+var _voyage_test_menu_box: HBoxContainer = null
 
 func _ready() -> void:
 	GameManager.set_current_location(location_id)
@@ -85,6 +104,12 @@ func _ready() -> void:
 	_setup_village_lighting()
 	_handle_return_from_battle()
 	_setup_inventory_overlay()
+	_setup_drakkar_voyage_system()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _confirm_layer != null and _confirm_layer.visible and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_close_departure_confirm_modal(true)
 
 func _has_map_background() -> bool:
 	var splat_rect: ColorRect = get_node_or_null("GroundLayer/GroundSplatRect") as ColorRect
@@ -792,3 +817,298 @@ func _add_sprite_light(
 		light.ember_amount = ember_cnt
 		light.ember_emission_radius = ember_rad
 	lights_layer.add_child(light)
+
+# =========================================================================
+# КАТСЦЕНА ОТПЛЫТИЯ ДРАККАРА И ТРИГГЕР НА ПИРСЕ
+# =========================================================================
+
+## Публичная обёртка запуска катсцены отплытия драккара из деревни
+func start_drakkar_voyage_cutscene(with_shipwreck: bool = true, next_scene_path: String = "") -> void:
+	if _active_cutscene != null or _drakkar_node == null or not is_inside_tree():
+		return
+	_close_departure_confirm_modal(false)
+	
+	if GameManager != null and GameManager.is_drakkar_departed and next_scene_path.strip_edges().is_empty():
+		GameManager.reset_voyage_state()
+		_drakkar_node.position = _drakkar_initial_pos
+		_sync_drakkar_departure_visuals()
+	
+	_drakkar_node.position = _drakkar_initial_pos
+	_drakkar_node.visible = true
+	
+	if is_instance_valid(_voyage_test_hud_layer):
+		_voyage_test_hud_layer.visible = false
+	if is_instance_valid(_inventory_overlay):
+		if _inventory_overlay.has_method("close_menu"):
+			_inventory_overlay.call("close_menu")
+		_inventory_overlay.visible = false
+	
+	_active_cutscene = DrakkarCutsceneClass.new()
+	_active_cutscene.name = "DrakkarVoyageCutscene"
+	add_child(_active_cutscene)
+	
+	var mode: DrakkarCutsceneClass.VoyageMode = (
+		DrakkarCutsceneClass.VoyageMode.VOYAGE_AND_SHIPWRECK
+		if with_shipwreck
+		else DrakkarCutsceneClass.VoyageMode.DEPART_ONLY
+	)
+	var intro_copy: Array[String] = []
+	intro_copy.assign(DEFAULT_VOYAGE_INTRO_LINES)
+	var storm_copy: Array[String] = []
+	if with_shipwreck:
+		storm_copy.assign(DEFAULT_VOYAGE_STORM_LINES)
+	
+	await _active_cutscene.play(
+		self,
+		player,
+		_drakkar_node,
+		mode,
+		intro_copy,
+		storm_copy,
+		next_scene_path,
+		_pier_companion_npc
+	)
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	
+	_active_cutscene = null
+	_sync_drakkar_departure_visuals()
+	if is_instance_valid(_inventory_overlay):
+		_inventory_overlay.visible = true
+	if is_instance_valid(_voyage_test_hud_layer):
+		_voyage_test_hud_layer.visible = enable_voyage_test_hud
+
+## Сбрасывает состояние отплытия и возвращает драккар с Бьёрном на пирс (для повторного теста)
+func reset_drakkar_for_testing() -> void:
+	if _active_cutscene != null:
+		return
+	if GameManager != null:
+		GameManager.reset_voyage_state()
+	if is_instance_valid(_drakkar_node):
+		_drakkar_node.position = _drakkar_initial_pos
+	_sync_drakkar_departure_visuals()
+
+func _setup_drakkar_voyage_system() -> void:
+	_drakkar_node = get_node_or_null("YSortWorld/Drakkar") as Node2D
+	if _drakkar_node != null:
+		_drakkar_initial_pos = Vector2(roundf(_drakkar_node.position.x), roundf(_drakkar_node.position.y))
+	_pier_companion_npc = get_node_or_null("YSortWorld/NPCs/NpcBjorn") as NPC
+	
+	_sync_drakkar_departure_visuals()
+	if enable_voyage_test_hud:
+		_setup_voyage_test_hud()
+
+func _ensure_pier_departure_trigger() -> void:
+	if is_instance_valid(_pier_departure_trigger):
+		return
+	var triggers_root: Node = get_node_or_null("Triggers")
+	var target_parent: Node = triggers_root if triggers_root != null else self
+	_pier_departure_trigger = target_parent.get_node_or_null("Interactable_pier_drakkar_departure") as InteractableObject
+	if _pier_departure_trigger == null:
+		_pier_departure_trigger = InteractableObject.create_interactable(
+			"pier_drakkar_departure",
+			"Драккар у пирса",
+			Vector2(1042.0, 882.0),
+			Vector2(68.0, 62.0),
+			[],
+			"[E] Отплыть на драккаре"
+		)
+		_pier_departure_trigger.prompt_offset = Vector2(0.0, -44.0)
+		_pier_departure_trigger.debug_show_zone = false
+		target_parent.add_child(_pier_departure_trigger)
+	if not _pier_departure_trigger.interacted.is_connected(_on_pier_departure_interacted):
+		_pier_departure_trigger.interacted.connect(_on_pier_departure_interacted)
+
+func _sync_drakkar_departure_visuals() -> void:
+	var departed: bool = GameManager != null and GameManager.is_drakkar_departed
+	if is_instance_valid(_drakkar_node):
+		_drakkar_node.visible = not departed
+	if is_instance_valid(_pier_companion_npc):
+		DrakkarCutsceneClass.set_companion_npc_present(_pier_companion_npc, not departed)
+	if departed:
+		if is_instance_valid(_pier_departure_trigger):
+			_pier_departure_trigger.queue_free()
+			_pier_departure_trigger = null
+	else:
+		_ensure_pier_departure_trigger()
+
+func _on_pier_departure_interacted(_p: Player, _obj_id: String) -> void:
+	if _active_cutscene != null:
+		return
+	if GameManager != null and GameManager.is_drakkar_departed:
+		return
+	if Time.get_ticks_msec() < _scene_enter_grace_until_msec:
+		return
+	_open_departure_confirm_modal()
+
+func _open_departure_confirm_modal() -> void:
+	if is_instance_valid(player):
+		player.is_locked = true
+	if not is_instance_valid(_confirm_layer):
+		_build_departure_confirm_modal()
+	_confirm_layer.visible = true
+
+func _close_departure_confirm_modal(unlock_player: bool) -> void:
+	if is_instance_valid(_confirm_layer):
+		_confirm_layer.visible = false
+	if unlock_player and _active_cutscene == null and is_instance_valid(player):
+		player.is_locked = false
+
+func _build_departure_confirm_modal() -> void:
+	_confirm_layer = CanvasLayer.new()
+	_confirm_layer.name = "DrakkarConfirmLayer"
+	_confirm_layer.layer = 28
+	_confirm_layer.visible = false
+	add_child(_confirm_layer)
+	
+	var backdrop: ColorRect = ColorRect.new()
+	backdrop.name = "Backdrop"
+	backdrop.position = Vector2.ZERO
+	backdrop.size = Vector2(640.0, 360.0)
+	backdrop.color = Color(0.02, 0.04, 0.08, 0.58)
+	_confirm_layer.add_child(backdrop)
+	
+	_confirm_panel = PanelContainer.new()
+	_confirm_panel.name = "ConfirmPanel"
+	_confirm_panel.position = Vector2(165.0, 106.0)
+	_confirm_panel.size = Vector2(310.0, 148.0)
+	_confirm_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_confirm_panel.add_theme_stylebox_override("panel", InventoryVisualFactory.get_panel_wood_iron_style())
+	var px_theme: Theme = InventoryVisualFactory.get_inventory_theme()
+	if px_theme != null:
+		_confirm_panel.theme = px_theme
+	_confirm_layer.add_child(_confirm_panel)
+	
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_confirm_panel.add_child(vbox)
+	
+	var title_lbl: Label = Label.new()
+	title_lbl.text = "Отплытие на драккаре"
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_lbl.add_theme_font_size_override("font_size", 10)
+	title_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_GOLD)
+	title_lbl.add_theme_constant_override("outline_size", 1)
+	title_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+	vbox.add_child(title_lbl)
+	
+	var desc_lbl: Label = Label.new()
+	desc_lbl.text = "Команда готова отвязать канаты. Выйти в море сейчас?"
+	desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc_lbl.add_theme_font_size_override("font_size", 8)
+	desc_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_PRIMARY)
+	desc_lbl.add_theme_constant_override("outline_size", 1)
+	desc_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+	vbox.add_child(desc_lbl)
+	
+	var storm_btn: Button = _create_voyage_modal_button("Отплыть (шторм и крушение)", true)
+	storm_btn.pressed.connect(func() -> void:
+		start_drakkar_voyage_cutscene(true, "")
+	)
+	vbox.add_child(storm_btn)
+	
+	var depart_btn: Button = _create_voyage_modal_button("Отплыть (только отплытие)", false)
+	depart_btn.pressed.connect(func() -> void:
+		start_drakkar_voyage_cutscene(false, "")
+	)
+	vbox.add_child(depart_btn)
+	
+	var cancel_btn: Button = _create_voyage_modal_button("Остаться в деревне", false)
+	cancel_btn.pressed.connect(func() -> void:
+		_close_departure_confirm_modal(true)
+	)
+	vbox.add_child(cancel_btn)
+
+func _create_voyage_modal_button(p_text: String, gold_accent: bool) -> Button:
+	var btn: Button = Button.new()
+	btn.text = p_text
+	btn.custom_minimum_size = Vector2(260.0, 22.0)
+	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(btn, gold_accent)
+	return btn
+
+func _setup_voyage_test_hud() -> void:
+	if is_instance_valid(_voyage_test_hud_layer):
+		return
+	_voyage_test_hud_layer = CanvasLayer.new()
+	_voyage_test_hud_layer.name = "VoyageTestHudLayer"
+	_voyage_test_hud_layer.layer = 18
+	add_child(_voyage_test_hud_layer)
+	
+	var root_box: VBoxContainer = VBoxContainer.new()
+	root_box.name = "VoyageTestRoot"
+	root_box.position = Vector2(8.0, 8.0)
+	root_box.add_theme_constant_override("separation", 4)
+	var px_theme: Theme = InventoryVisualFactory.get_inventory_theme()
+	if px_theme != null:
+		root_box.theme = px_theme
+	_voyage_test_hud_layer.add_child(root_box)
+	
+	var toggle_btn: Button = Button.new()
+	toggle_btn.name = "ToggleVoyageTestButton"
+	toggle_btn.text = "⛵ Тест отплытия"
+	toggle_btn.custom_minimum_size = Vector2(118.0, 20.0)
+	toggle_btn.focus_mode = Control.FOCUS_NONE
+	toggle_btn.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(toggle_btn, true)
+	root_box.add_child(toggle_btn)
+	
+	_voyage_test_menu_box = HBoxContainer.new()
+	_voyage_test_menu_box.name = "VoyageTestActions"
+	_voyage_test_menu_box.visible = false
+	_voyage_test_menu_box.add_theme_constant_override("separation", 4)
+	root_box.add_child(_voyage_test_menu_box)
+	
+	toggle_btn.pressed.connect(func() -> void:
+		if is_instance_valid(_voyage_test_menu_box):
+			_voyage_test_menu_box.visible = not _voyage_test_menu_box.visible
+	)
+	
+	var btn_storm: Button = Button.new()
+	btn_storm.text = "Шторм"
+	btn_storm.custom_minimum_size = Vector2(62.0, 20.0)
+	btn_storm.focus_mode = Control.FOCUS_NONE
+	btn_storm.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(btn_storm, true)
+	btn_storm.pressed.connect(func() -> void:
+		start_drakkar_voyage_cutscene(true, "")
+	)
+	_voyage_test_menu_box.add_child(btn_storm)
+	
+	var btn_depart: Button = Button.new()
+	btn_depart.text = "Отплытие"
+	btn_depart.custom_minimum_size = Vector2(72.0, 20.0)
+	btn_depart.focus_mode = Control.FOCUS_NONE
+	btn_depart.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(btn_depart, false)
+	btn_depart.pressed.connect(func() -> void:
+		start_drakkar_voyage_cutscene(false, "")
+	)
+	_voyage_test_menu_box.add_child(btn_depart)
+	
+	var btn_reset: Button = Button.new()
+	btn_reset.text = "Сброс корабля"
+	btn_reset.custom_minimum_size = Vector2(92.0, 20.0)
+	btn_reset.focus_mode = Control.FOCUS_NONE
+	btn_reset.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(btn_reset, false)
+	btn_reset.pressed.connect(func() -> void:
+		reset_drakkar_for_testing()
+	)
+	_voyage_test_menu_box.add_child(btn_reset)
+	
+	if is_instance_valid(_inventory_overlay):
+		if _inventory_overlay.has_signal("inventory_opened") and not _inventory_overlay.inventory_opened.is_connected(_on_inventory_overlay_opened):
+			_inventory_overlay.inventory_opened.connect(_on_inventory_overlay_opened)
+		if _inventory_overlay.has_signal("inventory_closed") and not _inventory_overlay.inventory_closed.is_connected(_on_inventory_overlay_closed):
+			_inventory_overlay.inventory_closed.connect(_on_inventory_overlay_closed)
+
+func _on_inventory_overlay_opened() -> void:
+	if is_instance_valid(_voyage_test_hud_layer):
+		_voyage_test_hud_layer.visible = false
+
+func _on_inventory_overlay_closed() -> void:
+	if is_instance_valid(_voyage_test_hud_layer) and _active_cutscene == null:
+		_voyage_test_hud_layer.visible = enable_voyage_test_hud

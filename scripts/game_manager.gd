@@ -55,6 +55,8 @@ var current_location_id: String = "home"
 var current_enemy: EnemyData = null
 ## Флаг нахождения в битве
 var is_in_battle: bool = false
+## Флаг отплытия драккара из деревни (скрывает корабль и сопровождающего NPC на пирсе)
+var is_drakkar_departed: bool = false
 
 ## Задержка после окончания/побега из боя (сек), чтобы бой не начался повторно мгновенно
 @export var post_battle_grace_seconds: float = 2.5
@@ -375,6 +377,10 @@ func is_encounter_defeated(encounter_id: String) -> bool:
 	if key.is_empty():
 		return false
 	return bool(defeated_encounters.get(key, false))
+
+## Сбрасывает состояние отплытия драккара (для новой игры или повторного теста в деревне)
+func reset_voyage_state() -> void:
+	is_drakkar_departed = false
 
 ## Проверяет, ожидают ли в GameManager данные для старта боя из оверворлда
 func has_pending_battle() -> bool:
