@@ -11,6 +11,7 @@ const DEFAULT_BATTLE_SCENE_PATH: String = "res://scenes/battle_sandbox.tscn"
 const BATTLE_BACKGROUNDS_DIR: String = "res://assets/battle/backgrounds"
 const DEFAULT_BATTLE_BACKGROUND_ID: String = "winter_forest"
 const DEFAULT_BATTLE_BACKGROUND_PATH: String = "res://assets/battle/backgrounds/winter_forest.png"
+const PrologueQuestStateClass = preload("res://scripts/progression/prologue_quest_state.gd")
 
 ## Сохраненная позиция игрока в мире перед битвой или при переходе между локациями
 var saved_player_position: Vector2 = Vector2.ZERO
@@ -38,6 +39,7 @@ var defeated_encounters: Dictionary = {}
 var active_party: Array[CombatantData] = []
 var party_roster: Array[CombatantData] = []
 var ship_roster: Array[CombatantData] = []
+var pending_party_override: Array[CombatantData] = []
 var party_runtime_snapshots: Dictionary = {}
 
 ## Глобальный инвентарь отряда, каталог синергий, Старший футарк ГГ и Система Богов
@@ -57,6 +59,8 @@ var current_enemy: EnemyData = null
 var is_in_battle: bool = false
 ## Флаг отплытия драккара из деревни (скрывает корабль и сопровождающего NPC на пирсе)
 var is_drakkar_departed: bool = false
+## Состояние квестовой цепочки Пролога («Дерево и железо Сигтуны»)
+var prologue_state: PrologueQuestStateClass = PrologueQuestStateClass.new()
 
 ## Задержка после окончания/побега из боя (сек), чтобы бой не начался повторно мгновенно
 @export var post_battle_grace_seconds: float = 2.5
@@ -162,17 +166,19 @@ func add_ship_member_to_party(ship_idx: int) -> Dictionary:
 func build_player_party_for_battle() -> Array[Combatant]:
 	ensure_party_initialized()
 	
+	var use_override: bool = not pending_party_override.is_empty()
+	var source_roster: Array[CombatantData] = pending_party_override if use_override else party_roster
 	var party: Array[Combatant] = []
-	var limit: int = mini(party_roster.size(), BattleContext.MAX_PLAYER_PARTY_SIZE)
+	var limit: int = mini(source_roster.size(), BattleContext.MAX_PLAYER_PARTY_SIZE)
 	for i: int in range(limit):
-		var member_data: CombatantData = party_roster[i]
+		var member_data: CombatantData = source_roster[i]
 		if member_data == null:
 			continue
 		var member_id: String = _resolve_member_id(member_data, i)
 		
 		var combatant: Combatant = Combatant.from_combatant_data(member_data, member_id, synergy_catalog)
 		combatant.apply_progression_modifiers(rune_state, god_state, active_party, ship_roster.size())
-		if party_runtime_snapshots.has(member_id):
+		if not use_override and party_runtime_snapshots.has(member_id):
 			var snap: Dictionary = party_runtime_snapshots[member_id] as Dictionary
 			if snap.has("current_hp"):
 				var saved_hp: int = int(snap.get("current_hp", combatant.max_hp))
@@ -382,6 +388,56 @@ func is_encounter_defeated(encounter_id: String) -> bool:
 func reset_voyage_state() -> void:
 	is_drakkar_departed = false
 
+## Экипирует Рагнару отцовское копьё и круглый щит (Поток ENERGY, Выпад и Скьяльдборг)
+func equip_ragnar_prologue_patrol_kit() -> void:
+	ensure_party_initialized()
+	if active_party.is_empty() or active_party[0] == null:
+		return
+	var hero: CombatantData = active_party[0]
+	if hero.display_name.strip_edges().is_empty() or hero.display_name == "Главный герой":
+		hero.display_name = "Рагнар"
+	hero.default_flow_mode = BattleTypes.ResourceType.ENERGY
+	if hero.equipment_loadout == null:
+		hero.equipment_loadout = EquipmentLoadout.new()
+	hero.equipment_loadout.available_hands = 2
+	hero.equipment_loadout.equip_into_slot(InventoryTypes.SLOT_LEFT_HAND, WeaponCatalogFactory.create_fathers_spear())
+	hero.equipment_loadout.equip_into_slot(InventoryTypes.SLOT_RIGHT_HAND, WeaponCatalogFactory.create_fathers_round_shield())
+	party_changed.emit()
+
+## Собирает отряд 2 на 2 для засады Пролога (Рагнар + Купец Ульман)
+func build_prologue_ambush_party() -> Array[CombatantData]:
+	equip_ragnar_prologue_patrol_kit()
+	var list: Array[CombatantData] = []
+	if not active_party.is_empty() and active_party[0] != null:
+		list.append(active_party[0])
+	list.append(PrologueQuestStateClass.create_prologue_ulman_ally())
+	return list
+
+## Полностью сбрасывает пролог и переносит игрока к пробуждению в доме героя
+func reset_prologue_for_replay() -> void:
+	if prologue_state != null:
+		prologue_state.reset()
+	is_drakkar_departed = false
+	defeated_encounters.erase(PrologueQuestStateClass.AMBUSH_ENCOUNTER_ID)
+	pending_party_override.clear()
+	pending_enemy_data = null
+	pending_enemies.clear()
+	active_encounter_id = ""
+	pending_battle_background_id = ""
+	inventory = InventorySandboxFactory.create_starter_inventory()
+	rest_at_camp()
+	has_village_return_position = false
+	village_return_position = Vector2.ZERO
+	has_return_position = false
+	return_player_position = Vector2.ZERO
+	has_saved_player_position = false
+	saved_player_position = Vector2.ZERO
+	return_scene_path = ""
+	saved_return_scene_path = ""
+	current_location_id = "home"
+	location_changed.emit(current_location_id)
+	call_deferred("_switch_to_home_scene")
+
 ## Проверяет, ожидают ли в GameManager данные для старта боя из оверворлда
 func has_pending_battle() -> bool:
 	return pending_enemy_data != null or not pending_enemies.is_empty()
@@ -477,27 +533,87 @@ func start_battle(
 		resolved_battle_scene = battle_scene_path if not battle_scene_path.is_empty() else DEFAULT_BATTLE_SCENE_PATH
 	call_deferred("_switch_to_battle_scene", resolved_battle_scene)
 
+## Запуск сюжетного/группового боя с несколькими врагами и кастомным отрядом (например, 2 на 2 в Прологе)
+func start_custom_battle(
+	enemies: Array[EnemyData],
+	custom_party: Array[CombatantData],
+	return_scene: String,
+	player_pos: Vector2,
+	encounter_id: String = "",
+	target_battle_scene: String = DEFAULT_BATTLE_SCENE_PATH,
+	battle_background_id: String = ""
+) -> void:
+	if is_in_battle:
+		return
+	is_in_battle = true
+	
+	var resolved_return: String = return_scene.strip_edges()
+	if resolved_return.is_empty():
+		var current_scene: Node = get_tree().current_scene
+		if current_scene != null and not current_scene.scene_file_path.is_empty():
+			resolved_return = current_scene.scene_file_path
+	
+	return_scene_path = resolved_return
+	saved_return_scene_path = resolved_return
+	return_player_position = player_pos
+	has_return_position = true
+	saved_player_position = player_pos
+	has_saved_player_position = true
+	active_encounter_id = encounter_id.strip_edges()
+	pending_battle_background_id = battle_background_id.strip_edges().to_lower()
+	
+	pending_party_override.clear()
+	for member: CombatantData in custom_party:
+		if member != null:
+			pending_party_override.append(member)
+	
+	pending_enemies.clear()
+	for e: EnemyData in enemies:
+		if e == null:
+			continue
+		var enemy_copy: EnemyData = e.clone()
+		enemy_copy.current_hp = clampi(e.current_hp, 1, maxi(1, enemy_copy.max_hp))
+		pending_enemies.append(enemy_copy)
+	if pending_enemies.is_empty():
+		pending_enemies.append(BattleSandboxFactory.create_young_dragon())
+	
+	pending_enemy_data = pending_enemies[0]
+	current_enemy = pending_enemy_data
+	battle_started.emit(pending_enemy_data)
+	
+	var resolved_battle_scene: String = target_battle_scene.strip_edges()
+	if resolved_battle_scene.is_empty():
+		resolved_battle_scene = battle_scene_path if not battle_scene_path.is_empty() else DEFAULT_BATTLE_SCENE_PATH
+	call_deferred("_switch_to_battle_scene", resolved_battle_scene)
+
 ## Завершение боя из новой боевой системы (обновляет HP/Ману отряда, отмечает триггер и возвращает в мир)
 func finish_battle(outcome: String, party_snapshot: Array[Dictionary]) -> void:
 	var normalized: String = outcome.strip_edges().to_lower()
 	var is_vow: bool = normalized == "vow" or normalized == "pacified"
 	var is_victory: bool = normalized == "victory" or is_vow
 	var is_defeat: bool = normalized == "defeat"
+	var completed_encounter_id: String = active_encounter_id
+	var used_custom_party: bool = not pending_party_override.is_empty()
 	
 	is_in_battle = false
 	_post_battle_grace_until_msec = Time.get_ticks_msec() + roundi(post_battle_grace_seconds * 1000.0)
 	
-	if is_victory and not active_encounter_id.is_empty():
-		defeated_encounters[active_encounter_id] = true
+	if is_victory and not completed_encounter_id.is_empty():
+		defeated_encounters[completed_encounter_id] = true
 	
 	if is_defeat:
-		if party_snapshot.is_empty():
+		if party_snapshot.is_empty() or used_custom_party:
 			rest_at_camp()
 		else:
 			_apply_party_snapshots(party_snapshot, true)
-	elif not party_snapshot.is_empty():
+	elif not party_snapshot.is_empty() and not used_custom_party:
 		_apply_party_snapshots(party_snapshot, false)
 	
+	if is_victory and completed_encounter_id == PrologueQuestStateClass.AMBUSH_ENCOUNTER_ID and prologue_state != null:
+		prologue_state.on_ambush_victory()
+		is_drakkar_departed = false
+	
+	pending_party_override.clear()
 	pending_enemy_data = null
 	pending_enemies.clear()
 	current_enemy = null
@@ -513,8 +629,13 @@ func finish_battle(outcome: String, party_snapshot: Array[Dictionary]) -> void:
 func return_to_overworld(victory: bool, by_vow: bool) -> void:
 	is_in_battle = false
 	_post_battle_grace_until_msec = Time.get_ticks_msec() + roundi(post_battle_grace_seconds * 1000.0)
-	if victory and not active_encounter_id.is_empty():
-		defeated_encounters[active_encounter_id] = true
+	var completed_encounter_id: String = active_encounter_id
+	if victory and not completed_encounter_id.is_empty():
+		defeated_encounters[completed_encounter_id] = true
+	if victory and completed_encounter_id == PrologueQuestStateClass.AMBUSH_ENCOUNTER_ID and prologue_state != null:
+		prologue_state.on_ambush_victory()
+		is_drakkar_departed = false
+	pending_party_override.clear()
 	pending_enemy_data = null
 	pending_enemies.clear()
 	current_enemy = null

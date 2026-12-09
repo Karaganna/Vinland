@@ -9,6 +9,8 @@ const SHADOW_TEX_WIDTH: int = 64
 const SHADOW_TEX_HEIGHT: int = 32
 const SHADOW_BASE_COLOR: Color = Color(0.047058824, 0.0627451, 0.14117648, 1.0)
 const SHADOW_MAX_ALPHA: float = 0.42
+const PrologueQuestStateClass = preload("res://scripts/progression/prologue_quest_state.gd")
+const PrologueObjectiveHudClass = preload("res://scripts/ui/prologue_objective_hud.gd")
 
 ## Идентификатор локации для привязки фона боевой арены
 @export var location_id: String = "home"
@@ -39,6 +41,19 @@ const SHADOW_MAX_ALPHA: float = 0.42
 var _inventory_overlay: InventoryMenuOverlay = null
 var _ambient_modulate: CanvasModulate = null
 var _contact_shadow_texture: ImageTexture = null
+var _prologue_hud: PrologueObjectiveHudClass = null
+var _fireplace_obj: InteractableObject = null
+var _home_chest_obj: InteractableObject = null
+var _home_table_obj: InteractableObject = null
+var _home_weapon_rack_obj: InteractableObject = null
+var _home_exit_reminder_obj: InteractableObject = null
+signal _home_intro_line_done()
+var _home_intro_layer: CanvasLayer = null
+var _home_intro_body: RichTextLabel = null
+var _home_intro_tw: Tween = null
+var _is_home_intro_dialogue_open: bool = false
+var _home_intro_lines: Array[String] = []
+var _home_intro_idx: int = 0
 
 ## Прямоугольники коллизий стен и мебели в доме (1280x783)
 const WALL_RECTS: Array[Rect2] = [
@@ -81,9 +96,22 @@ func _ready() -> void:
 	_setup_inventory_overlay()
 	_setup_house_interactables()
 	_setup_exit_to_village()
+	_setup_prologue_home()
 	if enable_random_encounters:
 		_setup_corridor_battle_zone()
 	queue_redraw()
+
+func _exit_tree() -> void:
+	if _home_intro_tw != null and _home_intro_tw.is_valid():
+		_home_intro_tw.kill()
+	_home_intro_tw = null
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_home_intro_dialogue_open:
+		return
+	if event.is_action_pressed("interact") or event.is_action_pressed("ui_accept"):
+		get_viewport().set_input_as_handled()
+		_advance_home_intro_dialogue()
 
 ## Удаляет старый зеленый фон и границы арены 1920x1080
 func _clean_legacy_nodes() -> void:
@@ -200,6 +228,341 @@ func _setup_inventory_overlay() -> void:
 		_inventory_overlay.name = "InventoryMenuOverlay"
 		add_child(_inventory_overlay)
 	_inventory_overlay.bind_player(player)
+	if not _inventory_overlay.inventory_opened.is_connected(_on_home_inventory_opened):
+		_inventory_overlay.inventory_opened.connect(_on_home_inventory_opened)
+	if not _inventory_overlay.inventory_closed.is_connected(_on_home_inventory_closed):
+		_inventory_overlay.inventory_closed.connect(_on_home_inventory_closed)
+
+func _on_home_inventory_opened() -> void:
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(true)
+
+func _on_home_inventory_closed() -> void:
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(false)
+
+# =========================================================================
+# КВЕСТОВАЯ ЦЕПОЧКА ПРОЛОГА В ДОМЕ (СЦЕНЫ П.1 И П.4)
+# =========================================================================
+
+func _setup_prologue_home() -> void:
+	_prologue_hud = PrologueObjectiveHudClass.new()
+	_prologue_hud.name = "PrologueObjectiveHud"
+	add_child(_prologue_hud)
+	
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if not pstate.is_prologue_active():
+		return
+	
+	# 1. Сундук / шкаф в комнате Рагнара (рабочая одежда)
+	_home_chest_obj = InteractableObject.create_interactable(
+		"home_wardrobe_chest",
+		"Сундук Рагнара",
+		Vector2(126.0, 386.0),
+		Vector2(124.0, 80.0),
+		[],
+		"[E] Осмотреть сундук" if pstate.has_collected_clothes else "[E] Взять рабочую одежду"
+	)
+	_home_chest_obj.prompt_offset = Vector2(-10.0, -54.0)
+	_home_chest_obj.debug_show_zone = debug_show_invisible_walls
+	_home_chest_obj.interacted.connect(_on_home_chest_interacted)
+	_home_chest_obj.interaction_finished.connect(_on_home_chest_finished)
+	add_child(_home_chest_obj)
+	
+	# 2. Обеденный стол (хлеб x2, сушёная рыба x2, копчёное мясо x2)
+	_home_table_obj = InteractableObject.create_interactable(
+		"home_food_table",
+		"Стол с припасами",
+		Vector2(666.0, 520.0),
+		Vector2(136.0, 32.0),
+		[],
+		"[E] Осмотреть стол" if pstate.has_collected_table_supplies else "[E] Взять припасы в дорогу"
+	)
+	_home_table_obj.prompt_offset = Vector2(0.0, -56.0)
+	_home_table_obj.debug_show_zone = debug_show_invisible_walls
+	_home_table_obj.interacted.connect(_on_home_table_interacted)
+	_home_table_obj.interaction_finished.connect(_on_home_table_finished)
+	add_child(_home_table_obj)
+	
+	# 3. Стойка с отцовским копьём и круглым щитом у стены
+	var rack_prompt: String = (
+		"[E] Взять копьё и щит отца"
+		if pstate.stage == PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN
+		else "[E] Осмотреть стойку оружия"
+	)
+	_home_weapon_rack_obj = InteractableObject.create_interactable(
+		"home_weapon_rack",
+		"Стойка с оружием отца",
+		Vector2(1050.0, 304.0),
+		Vector2(96.0, 48.0),
+		[],
+		rack_prompt
+	)
+	_home_weapon_rack_obj.debug_show_zone = debug_show_invisible_walls
+	_home_weapon_rack_obj.interacted.connect(_on_home_weapon_rack_interacted)
+	_home_weapon_rack_obj.interaction_finished.connect(_on_home_weapon_rack_finished)
+	add_child(_home_weapon_rack_obj)
+	
+	_sync_home_exit_gate()
+	_sync_fireplace_interactable()
+	
+	# Стартовая сцена пробуждения при первом заходе (Stage.WAKE_UP_HOME)
+	if pstate.stage == PrologueQuestStateClass.Stage.WAKE_UP_HOME and not pstate.has_seen_home_intro:
+		pstate.has_seen_home_intro = true
+		_run_wake_up_intro()
+
+func _run_wake_up_intro() -> void:
+	if is_instance_valid(player):
+		player.is_locked = true
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(true)
+		await _prologue_hud.play_fade_from_black(0.90)
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
+	
+	var intro_lines: Array[String] = [
+		"Погода совсем портится, как бы буран не накрыл... Матушка ещё спит.",
+		"Ладно, пойду собираться — нужно надеть тёплую одежду и захватить припасы со стола, всё равно скоро за работу браться."
+	]
+	await _play_home_monologue(intro_lines)
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(false)
+		_prologue_hud.refresh_objective()
+	if is_instance_valid(player):
+		player.is_locked = false
+
+func _play_home_monologue(lines: Array[String]) -> void:
+	var dm: Node = get_node_or_null("/root/DialogueManager")
+	if dm != null and dm.has_method("start_dialogue"):
+		dm.call("start_dialogue", lines, player)
+		if dm.has_signal("dialogue_finished"):
+			await Signal(dm, &"dialogue_finished")
+			return
+		if dm.has_signal("finished"):
+			await Signal(dm, &"finished")
+			return
+	
+	_home_intro_lines = lines
+	_home_intro_idx = 0
+	_is_home_intro_dialogue_open = true
+	_ensure_home_intro_dialogue_box()
+	_home_intro_layer.visible = true
+	_show_home_intro_line()
+	await _home_intro_line_done
+
+func _ensure_home_intro_dialogue_box() -> void:
+	if is_instance_valid(_home_intro_layer):
+		return
+	_home_intro_layer = CanvasLayer.new()
+	_home_intro_layer.name = "HomeIntroDialogueLayer"
+	_home_intro_layer.layer = 34
+	_home_intro_layer.visible = false
+	add_child(_home_intro_layer)
+	
+	var panel: PanelContainer = PanelContainer.new()
+	panel.position = Vector2(40.0, 258.0)
+	panel.size = Vector2(560.0, 88.0)
+	panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	panel.add_theme_stylebox_override("panel", InventoryVisualFactory.get_panel_wood_iron_style())
+	var px_theme: Theme = InventoryVisualFactory.get_inventory_theme()
+	if px_theme != null:
+		panel.theme = px_theme
+	_home_intro_layer.add_child(panel)
+	
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 3)
+	panel.add_child(vbox)
+	
+	var speaker_lbl: Label = Label.new()
+	speaker_lbl.text = "Рагнар"
+	speaker_lbl.add_theme_font_size_override("font_size", 9)
+	speaker_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_GOLD)
+	speaker_lbl.add_theme_constant_override("outline_size", 1)
+	speaker_lbl.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+	vbox.add_child(speaker_lbl)
+	
+	_home_intro_body = RichTextLabel.new()
+	_home_intro_body.bbcode_enabled = true
+	_home_intro_body.scroll_active = false
+	_home_intro_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_home_intro_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_home_intro_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_home_intro_body.add_theme_font_size_override("normal_font_size", 9)
+	_home_intro_body.add_theme_color_override("default_color", InventoryVisualFactory.TEXT_PRIMARY)
+	_home_intro_body.add_theme_constant_override("outline_size", 1)
+	_home_intro_body.add_theme_color_override("font_outline_color", InventoryVisualFactory.OUTLINE_DARK)
+	vbox.add_child(_home_intro_body)
+	
+	var hint_lbl: Label = Label.new()
+	hint_lbl.text = "[E / Пробел] Далее"
+	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint_lbl.add_theme_font_size_override("font_size", 7)
+	hint_lbl.add_theme_color_override("font_color", InventoryVisualFactory.TEXT_SECONDARY)
+	vbox.add_child(hint_lbl)
+
+func _show_home_intro_line() -> void:
+	if _home_intro_body == null or _home_intro_idx < 0 or _home_intro_idx >= _home_intro_lines.size():
+		return
+	if _home_intro_tw != null and _home_intro_tw.is_valid():
+		_home_intro_tw.kill()
+	_home_intro_body.text = _home_intro_lines[_home_intro_idx]
+	var total_chars: int = _home_intro_body.get_total_character_count()
+	if total_chars <= 0:
+		_home_intro_body.visible_characters = -1
+		return
+	_home_intro_body.visible_characters = 0
+	_home_intro_tw = create_tween()
+	_home_intro_tw.tween_property(_home_intro_body, "visible_characters", total_chars, clampf(float(total_chars) * 0.016, 0.25, 1.3))
+
+func _advance_home_intro_dialogue() -> void:
+	if not _is_home_intro_dialogue_open:
+		return
+	if _home_intro_body != null:
+		var total_chars: int = _home_intro_body.get_total_character_count()
+		if _home_intro_body.visible_characters >= 0 and _home_intro_body.visible_characters < total_chars:
+			if _home_intro_tw != null and _home_intro_tw.is_valid():
+				_home_intro_tw.kill()
+			_home_intro_body.visible_characters = total_chars
+			return
+	_home_intro_idx += 1
+	if _home_intro_idx >= _home_intro_lines.size():
+		_is_home_intro_dialogue_open = false
+		if is_instance_valid(_home_intro_layer):
+			_home_intro_layer.queue_free()
+			_home_intro_layer = null
+		_home_intro_line_done.emit()
+	else:
+		_show_home_intro_line()
+
+func _on_home_chest_interacted(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.has_collected_clothes:
+		var already_lines: Array[String] = ["Сундук пуст — тёплая рабочая одежда уже у тебя."]
+		_home_chest_obj.interaction_lines = already_lines
+		return
+	GameManager.ensure_inventory_initialized()
+	if GameManager.inventory != null:
+		GameManager.inventory.add_item(PrologueQuestStateClass.create_work_clothes_item(), 1)
+	pstate.mark_clothes_collected()
+	_home_chest_obj.prompt_text = "[E] Осмотреть сундук"
+	var pickup_lines: Array[String] = [
+		"Рагнар надевает плотную шерстяную куртку и убирает запас в сумку. (+ Тёплая рабочая одежда)"
+	]
+	_home_chest_obj.interaction_lines = pickup_lines
+
+func _on_home_chest_finished(_p: Player, _id: String) -> void:
+	_sync_home_exit_gate()
+	if is_instance_valid(_prologue_hud) and GameManager != null and GameManager.prologue_state != null:
+		if GameManager.prologue_state.has_collected_home_supplies:
+			_prologue_hud.show_toast("Все вещи собраны — можно выходить во двор!")
+		else:
+			_prologue_hud.show_toast("Получено: Тёплая рабочая одежда")
+
+func _on_home_table_interacted(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.has_collected_table_supplies:
+		var empty_lines: Array[String] = ["На столе осталась лишь деревянная миска — всю провизию в дорогу ты уже забрал."]
+		_home_table_obj.interaction_lines = empty_lines
+		return
+	GameManager.ensure_inventory_initialized()
+	if GameManager.inventory != null:
+		GameManager.inventory.add_item(PrologueQuestStateClass.create_bread_item(), 2)
+		GameManager.inventory.add_item(PrologueQuestStateClass.create_dried_fish_item(), 2)
+		GameManager.inventory.add_item(PrologueQuestStateClass.create_smoked_meat_item(), 2)
+	pstate.mark_table_supplies_collected()
+	_sync_fireplace_interactable()
+	_home_table_obj.prompt_text = "[E] Осмотреть стол"
+	var food_lines: Array[String] = [
+		"Ты укладываешь в котомку перекус и ароматное копчёное мясо. (+ Хлеб x2, Сушёная рыба x2, Копчёное мясо x2)"
+	]
+	_home_table_obj.interaction_lines = food_lines
+
+func _on_home_table_finished(_p: Player, _id: String) -> void:
+	_sync_home_exit_gate()
+	_sync_fireplace_interactable()
+	if is_instance_valid(_prologue_hud) and GameManager != null and GameManager.prologue_state != null:
+		if GameManager.prologue_state.has_collected_home_supplies:
+			_prologue_hud.show_toast("Припасы собраны — можно выходить во двор!")
+		else:
+			_prologue_hud.show_toast("Получено: Хлеб x2, Рыба x2, Копчёное мясо x2")
+
+func _on_home_weapon_rack_interacted(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.stage == PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN:
+		GameManager.equip_ragnar_prologue_patrol_kit()
+		pstate.weapons_equipped_for_patrol = true
+		pstate.set_stage(PrologueQuestStateClass.Stage.NIGHT_FOREST_AMBUSH)
+		_home_weapon_rack_obj.prompt_text = "[E] Осмотреть стойку оружия"
+		var equip_lines: Array[String] = [
+			"Рагнар снимает со стойки отцовское копьё и круглый щит. (Режим Потока: Энергия, навыки «Выпад» и «Скьяльдборг»)",
+			"Теперь пора встретить Ульмана у западного выхода из деревни!"
+		]
+		_home_weapon_rack_obj.interaction_lines = equip_lines
+	elif pstate.weapons_equipped_for_patrol:
+		var taken_lines: Array[String] = ["Стойка пуста — отцовское копьё и щит уже при тебе."]
+		_home_weapon_rack_obj.interaction_lines = taken_lines
+	else:
+		var morning_lines: Array[String] = ["Отцовское копьё и щит. Утром в плотницкой лавке оружие ни к чему."]
+		_home_weapon_rack_obj.interaction_lines = morning_lines
+
+func _on_home_weapon_rack_finished(_p: Player, _id: String) -> void:
+	if is_instance_valid(_prologue_hud) and GameManager != null and GameManager.prologue_state != null:
+		if GameManager.prologue_state.stage == PrologueQuestStateClass.Stage.NIGHT_FOREST_AMBUSH:
+			_prologue_hud.show_toast("Экипированы: Отцовское копьё и Круглый щит")
+
+func _sync_home_exit_gate() -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	var door_blocked: bool = (
+		pstate.stage == PrologueQuestStateClass.Stage.WAKE_UP_HOME
+		and not pstate.has_collected_home_supplies
+	)
+	var exit_door: SceneDoorTrigger = get_node_or_null("Triggers/ExitDoorTrigger") as SceneDoorTrigger
+	if exit_door != null:
+		exit_door.set_deferred("monitoring", not door_blocked)
+		exit_door.set_deferred("monitorable", not door_blocked)
+	
+	if door_blocked:
+		if not is_instance_valid(_home_exit_reminder_obj):
+			var reminder_lines: Array[String] = ["Сперва нужно одеться и захватить перекус в дорогу."]
+			_home_exit_reminder_obj = InteractableObject.create_interactable(
+				"home_exit_reminder",
+				"Выход во двор",
+				Vector2(638.0, 686.0),
+				Vector2(116.0, 56.0),
+				reminder_lines,
+				"[E] Выйти во двор"
+			)
+			_home_exit_reminder_obj.prompt_offset = Vector2(0.0, -34.0)
+			_home_exit_reminder_obj.debug_show_zone = debug_show_invisible_walls
+			add_child(_home_exit_reminder_obj)
+	else:
+		if is_instance_valid(_home_exit_reminder_obj):
+			_home_exit_reminder_obj.queue_free()
+			_home_exit_reminder_obj = null
+
+func _sync_fireplace_interactable() -> void:
+	if not is_instance_valid(_fireplace_obj):
+		return
+	var should_disable: bool = (
+		GameManager != null
+		and GameManager.prologue_state != null
+		and GameManager.prologue_state.stage == PrologueQuestStateClass.Stage.WAKE_UP_HOME
+		and not GameManager.prologue_state.has_collected_table_supplies
+	)
+	_fireplace_obj.set_interaction_enabled(not should_disable)
 
 ## Универсальный метод для добавления интерактивного объекта в локацию
 func register_interactable(
@@ -220,7 +583,7 @@ func register_interactable(
 
 ## Базовые интерактивные объекты в доме (готовый шаблон для расширения)
 func _setup_house_interactables() -> void:
-	register_interactable(
+	_fireplace_obj = register_interactable(
 		"fireplace",
 		"Камин",
 		Vector2(640.0, 285.0),

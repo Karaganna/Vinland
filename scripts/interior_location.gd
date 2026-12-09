@@ -2,6 +2,9 @@
 class_name InteriorLocation
 extends Node2D
 
+const PrologueQuestStateClass = preload("res://scripts/progression/prologue_quest_state.gd")
+const PrologueObjectiveHudClass = preload("res://scripts/ui/prologue_objective_hud.gd")
+
 const PLAYER_SCENE_PATH: String = "res://scenes/Player.tscn"
 const SHADOW_TEX_WIDTH: int = 64
 const SHADOW_TEX_HEIGHT: int = 32
@@ -35,6 +38,11 @@ var player: Player = null
 var _inventory_overlay: InventoryMenuOverlay = null
 var _ambient_modulate: CanvasModulate = null
 var _contact_shadow_texture: ImageTexture = null
+var _prologue_hud: PrologueObjectiveHudClass = null
+var _jarl_npc: NPC = null
+var _longhouse_ulman_npc: NPC = null
+var _guard_left_npc: NPC = null
+var _guard_right_npc: NPC = null
 
 func _ready() -> void:
 	GameManager.set_current_location(location_id)
@@ -45,6 +53,7 @@ func _ready() -> void:
 	_setup_player_contact_shadow()
 	_configure_door_triggers()
 	_setup_inventory_overlay()
+	_setup_longhouse_prologue()
 
 func _setup_room_visuals() -> void:
 	var bg_void: ColorRect = get_node_or_null("BackgroundVoid") as ColorRect
@@ -196,3 +205,193 @@ func _setup_inventory_overlay() -> void:
 		_inventory_overlay.name = "InventoryMenuOverlay"
 		add_child(_inventory_overlay)
 	_inventory_overlay.bind_player(player)
+	if not _inventory_overlay.inventory_opened.is_connected(_on_inventory_opened):
+		_inventory_overlay.inventory_opened.connect(_on_inventory_opened)
+	if not _inventory_overlay.inventory_closed.is_connected(_on_inventory_closed):
+		_inventory_overlay.inventory_closed.connect(_on_inventory_closed)
+
+func _on_inventory_opened() -> void:
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(true)
+
+func _on_inventory_closed() -> void:
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(false)
+
+func _setup_longhouse_prologue() -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if not pstate.is_prologue_active():
+		return
+	
+	_prologue_hud = PrologueObjectiveHudClass.new()
+	_prologue_hud.name = "PrologueObjectiveHud"
+	add_child(_prologue_hud)
+	_prologue_hud.refresh_objective()
+	
+	if location_id != "longhouse":
+		return
+	
+	var is_audience_stage: bool = (
+		pstate.stage == PrologueQuestStateClass.Stage.REPORT_TO_JARL
+		or pstate.stage == PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN
+	)
+	if not is_audience_stage:
+		return
+	
+	var throne_interactable: Area2D = get_node_or_null("Interactables/JarlThroneInteractable") as Area2D
+	if is_instance_valid(throne_interactable):
+		throne_interactable.visible = false
+		throne_interactable.monitoring = false
+		throne_interactable.monitorable = false
+	
+	var npc_parent: Node2D = get_node_or_null("YSortWorld") as Node2D
+	if npc_parent == null:
+		npc_parent = self
+	
+	var jarl_done: bool = pstate.stage != PrologueQuestStateClass.Stage.REPORT_TO_JARL
+	var jarl_initial_lines: Array[String] = []
+	var jarl_repeat_lines: Array[String] = [
+		"Ярл: Не медли, Рагнар. Забери оружие отца дома и выходи с Ульманом к западному тракту."
+	]
+	if jarl_done:
+		jarl_initial_lines.assign(jarl_repeat_lines)
+	else:
+		jarl_initial_lines = [
+			"Рагнар: Ярл, Эйнур просил передать готовую модель — «Великий Змей».",
+			"Ярл: Хорошая работа. Скажи брату, что его рука чувствуется в каждой линии киля.",
+			"Купец Ульман: Прости, что перебиваю, ярл! На западном тракте снова беда — обоз с отборным лесом и инструментом не прошёл.",
+			"Ярл: Опять эти лесные волки и наёмные грабители... У меня сейчас нет лишней дружины, чтобы гнать туда отряд вслепую.",
+			"Ярл: Рагнар, ты парень с головой и знаешь окрестные тропы. Пройди с Ульманом на разведку, узнай, кто перерезал дорогу.",
+			"Купец Ульман: Слыхал, парень? Я пошёл к выходу. Забери своё оружие — в ночь без копья и щита лучше не соваться."
+		]
+	
+	_jarl_npc = _spawn_longhouse_npc(
+		npc_parent,
+		"NpcJarl",
+		"prologue_jarl",
+		"Ярл Сигтуны",
+		"halfdan",
+		Vector2(480.0, 212.0),
+		false,
+		66.0,
+		jarl_initial_lines,
+		jarl_repeat_lines
+	)
+	if not _jarl_npc.interaction_finished.is_connected(_on_jarl_interaction_finished):
+		_jarl_npc.interaction_finished.connect(_on_jarl_interaction_finished)
+	
+	var guard_lines: Array[String] = [
+		"Стражник: Без дела к трону не подходи. Ярл сейчас разбирает донесения о тракте."
+	]
+	_guard_left_npc = _spawn_longhouse_npc(
+		npc_parent,
+		"NpcGuardLeft",
+		"prologue_guard_left",
+		"Стражник",
+		"bjorn",
+		Vector2(388.0, 232.0),
+		false,
+		60.0,
+		guard_lines,
+		guard_lines
+	)
+	_guard_right_npc = _spawn_longhouse_npc(
+		npc_parent,
+		"NpcGuardRight",
+		"prologue_guard_right",
+		"Стражник",
+		"einar",
+		Vector2(572.0, 232.0),
+		true,
+		60.0,
+		guard_lines,
+		guard_lines
+	)
+	
+	var ulman_pos: Vector2 = Vector2(418.0, 424.0) if jarl_done else Vector2(438.0, 246.0)
+	var ulman_lines: Array[String] = []
+	if jarl_done:
+		ulman_lines = [
+			"Ульман: Домой зайди за копьём и щитом. Я подожду тебя у западного выхода из Сигтуны."
+		]
+	else:
+		ulman_lines = [
+			"Купец Ульман: Поговори с ярлом. Нужно срочно вызволить обоз с древесиной на западной дороге!"
+		]
+	_longhouse_ulman_npc = _spawn_longhouse_npc(
+		npc_parent,
+		"NpcLonghouseUlman",
+		"prologue_longhouse_ulman",
+		"Купец Ульман",
+		"ingrid",
+		ulman_pos,
+		false,
+		56.0,
+		ulman_lines,
+		ulman_lines
+	)
+
+func _spawn_longhouse_npc(
+	parent_node: Node2D,
+	node_name: String,
+	p_npc_id: String,
+	p_npc_name: String,
+	p_companion_id: String,
+	p_position: Vector2,
+	p_flip_h: bool,
+	p_visual_height: float,
+	p_dialogue_lines: Array[String],
+	p_repeat_lines: Array[String]
+) -> NPC:
+	var existing: NPC = parent_node.get_node_or_null(node_name) as NPC
+	if existing != null:
+		return existing
+	
+	var npc: NPC = NPC.new()
+	npc.name = node_name
+	npc.npc_id = p_npc_id
+	npc.npc_name = p_npc_name
+	npc.placeholder_companion_id = p_companion_id
+	npc.position = Vector2(float(roundi(p_position.x)), float(roundi(p_position.y)))
+	npc.flip_h = p_flip_h
+	npc.face_player_on_interact = true
+	npc.target_visual_height = p_visual_height
+	npc.dialogue_lines = p_dialogue_lines
+	npc.repeat_dialogue_lines = p_repeat_lines
+	parent_node.add_child(npc)
+	return npc
+
+func _on_jarl_interaction_finished(_interactor_player: Player, _object_id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.stage != PrologueQuestStateClass.Stage.REPORT_TO_JARL:
+		return
+	
+	if GameManager.inventory != null:
+		if GameManager.inventory.get_item_count(PrologueQuestStateClass.ITEM_GREAT_SERPENT_MODEL) > 0:
+			GameManager.inventory.remove_item(PrologueQuestStateClass.ITEM_GREAT_SERPENT_MODEL, 1)
+	
+	pstate.jarl_briefing_done = true
+	pstate.set_stage(PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN)
+	
+	if is_instance_valid(_jarl_npc):
+		var done_lines: Array[String] = [
+			"Ярл: Не медли, Рагнар. Забери оружие отца дома и выходи с Ульманом к западному тракту."
+		]
+		_jarl_npc.dialogue_lines = done_lines
+		_jarl_npc.repeat_dialogue_lines = done_lines
+	
+	if is_instance_valid(_longhouse_ulman_npc):
+		_longhouse_ulman_npc.position = Vector2(418.0, 424.0)
+		var post_ulman_lines: Array[String] = [
+			"Ульман: Домой зайди за копьём и щитом. Я подожду тебя у западного выхода из Сигтуны."
+		]
+		_longhouse_ulman_npc.dialogue_lines = post_ulman_lines
+		_longhouse_ulman_npc.repeat_dialogue_lines = post_ulman_lines
+	
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.refresh_objective()
+		_prologue_hud.show_toast("Пора домой за оружием отца!", 2.8)

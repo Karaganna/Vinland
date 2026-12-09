@@ -4,6 +4,8 @@ extends Node2D
 
 const VILLAGE_WIDTH: float = 1672.0
 const VILLAGE_HEIGHT: float = 941.0
+const CAMERA_LEFT_MARGIN_PX: float = 48.0
+const LEFT_PALISADE_COLLISION_RIGHT_X: float = 152.0
 const PLAYER_SCENE_PATH: String = "res://scenes/Player.tscn"
 const GROUND_TONE_SHADER_PATH: String = "res://assets/shaders/ground_tone.gdshader"
 const SHADOW_TEX_WIDTH: int = 64
@@ -17,7 +19,19 @@ const DEFAULT_VOYAGE_INTRO_LINES: Array[String] = [
 const DEFAULT_VOYAGE_STORM_LINES: Array[String] = [
 	"Небо темнеет на глазах — штормовая волна обрушивается на борт драккара!"
 ]
+const PROLOGUE_FINAL_INTRO_LINES: Array[String] = [
+	"Яр: «Весла на воду! Обоз вернулся, паруса поставлены — выходим на рассвете!»",
+	"Эйнар: «Хорошо ты постарался вчера, братишка. Держись крепче за борт!»",
+	"Торвальд: «Сигтуна остаётся за кормой. Вперёд, к новым берегам!»"
+]
+const PROLOGUE_FINAL_STORM_LINES: Array[String] = [
+	"Торвальд: «Шквал с запада! Штормовой туман накрывает флот — держите руль!!»"
+]
 const DrakkarCutsceneClass = preload("res://scripts/cutscenes/drakkar_voyage_cutscene.gd")
+const PrologueQuestStateClass = preload("res://scripts/progression/prologue_quest_state.gd")
+const PrologueObjectiveHudClass = preload("res://scripts/ui/prologue_objective_hud.gd")
+const CarpentryQTEOverlayClass = preload("res://scripts/cutscenes/carpentry_qte_overlay.gd")
+const PrologueAmbushControllerClass = preload("res://scripts/cutscenes/prologue_ambush_controller.gd")
 
 ## Идентификатор локации для привязки фона боевой арены
 @export var location_id: String = "village"
@@ -82,6 +96,16 @@ var _confirm_layer: CanvasLayer = null
 var _confirm_panel: PanelContainer = null
 var _voyage_test_hud_layer: CanvasLayer = null
 var _voyage_test_menu_box: HBoxContainer = null
+var _prologue_hud: PrologueObjectiveHudClass = null
+var _ingvar_npc: NPC = null
+var _cart_merchant_npc: NPC = null
+var _olaf_npc: NPC = null
+var _einur_npc: NPC = null
+var _ulman_west_npc: NPC = null
+var _crew_jar_npc: NPC = null
+var _crew_einar_npc: NPC = null
+var _crew_thorvald_npc: NPC = null
+var _is_prologue_overlay_active: bool = false
 
 func _ready() -> void:
 	GameManager.set_current_location(location_id)
@@ -93,6 +117,8 @@ func _ready() -> void:
 		_apply_ground_tone_shader()
 	if get_node_or_null("WorldCollisions") == null:
 		_setup_boundaries()
+	else:
+		_reinforce_left_map_boundary()
 	
 	_setup_return_to_house_zone()
 	_setup_temp_test_battle_zone()
@@ -104,6 +130,7 @@ func _ready() -> void:
 	_setup_village_lighting()
 	_handle_return_from_battle()
 	_setup_inventory_overlay()
+	_setup_prologue_hud()
 	_setup_drakkar_voyage_system()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -213,7 +240,7 @@ func _setup_boundaries() -> void:
 	var rects: Array[Rect2] = [
 		Rect2(bounds_rect.position.x, bounds_rect.position.y - wall_thickness, bounds_rect.size.x, wall_thickness),
 		Rect2(bounds_rect.position.x, bounds_rect.end.y, bounds_rect.size.x, wall_thickness),
-		Rect2(bounds_rect.position.x - wall_thickness, bounds_rect.position.y, wall_thickness, bounds_rect.size.y),
+		Rect2(bounds_rect.position.x, bounds_rect.position.y, LEFT_PALISADE_COLLISION_RIGHT_X, bounds_rect.size.y),
 		Rect2(bounds_rect.end.x, bounds_rect.position.y, wall_thickness, bounds_rect.size.y)
 	]
 	for i: int in range(rects.size()):
@@ -225,6 +252,17 @@ func _setup_boundaries() -> void:
 		col.shape = shape
 		col.position = r.position + (r.size / 2.0)
 		bounds.add_child(col)
+
+func _reinforce_left_map_boundary() -> void:
+	var left_palisade: CollisionPolygon2D = get_node_or_null("WorldCollisions/LeftPalisade") as CollisionPolygon2D
+	if left_palisade == null:
+		return
+	left_palisade.polygon = PackedVector2Array([
+		Vector2(0.0, 180.0),
+		Vector2(LEFT_PALISADE_COLLISION_RIGHT_X, 180.0),
+		Vector2(LEFT_PALISADE_COLLISION_RIGHT_X, 768.0),
+		Vector2(0.0, 768.0)
+	])
 
 func _setup_return_to_house_zone() -> void:
 	var triggers_root: Node = get_node_or_null("Triggers")
@@ -275,13 +313,16 @@ func _setup_temp_test_battle_zone() -> void:
 	if test_zone == null:
 		test_zone = get_node_or_null("TempRedTestBattleZone") as BattleZone
 	
+	var prologue_blocking: bool = GameManager != null and GameManager.prologue_state != null and GameManager.prologue_state.is_prologue_active()
+	var should_enable: bool = enable_temp_test_battle_zone and not prologue_blocking
+	
 	if test_zone != null:
-		test_zone.visible = enable_temp_test_battle_zone
-		test_zone.set_deferred("monitoring", enable_temp_test_battle_zone)
-		test_zone.set_deferred("monitorable", enable_temp_test_battle_zone)
+		test_zone.visible = should_enable
+		test_zone.set_deferred("monitoring", should_enable)
+		test_zone.set_deferred("monitorable", should_enable)
 		return
 	
-	if not enable_temp_test_battle_zone:
+	if not should_enable:
 		return
 	
 	var triggers_root: Node = get_node_or_null("Triggers")
@@ -334,10 +375,10 @@ func _setup_player_and_camera() -> void:
 		camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 	
 	var global_bounds: Rect2 = _get_global_map_bounds()
-	camera.limit_left = int(floor(global_bounds.position.x))
-	camera.limit_top = int(floor(global_bounds.position.y))
-	camera.limit_right = int(ceil(global_bounds.end.x))
-	camera.limit_bottom = int(ceil(global_bounds.end.y))
+	camera.limit_left = int(ceil(global_bounds.position.x + CAMERA_LEFT_MARGIN_PX))
+	camera.limit_top = int(ceil(global_bounds.position.y))
+	camera.limit_right = int(floor(global_bounds.end.x))
+	camera.limit_bottom = int(floor(global_bounds.end.y))
 	camera.editor_draw_limits = true
 	
 	if not player.restored_position_on_ready and not GameManager.has_return_position and not GameManager.has_village_return_position and not GameManager.has_saved_player_position:
@@ -354,6 +395,13 @@ func _setup_village_npcs() -> void:
 		npcs_container.y_sort_enabled = true
 		host_parent.add_child(npcs_container)
 	
+	if GameManager != null and GameManager.prologue_state != null and GameManager.prologue_state.is_prologue_active():
+		_setup_prologue_village_npcs(npcs_container)
+		return
+	
+	_spawn_free_roam_village_npcs(npcs_container)
+
+func _spawn_free_roam_village_npcs(npcs_container: Node2D) -> void:
 	_spawn_village_npc(
 		npcs_container,
 		"NpcEinar",
@@ -664,7 +712,7 @@ func _setup_village_lighting() -> void:
 		_ambient_modulate = CanvasModulate.new()
 		_ambient_modulate.name = "VillageAmbientModulate"
 		add_child(_ambient_modulate)
-	_ambient_modulate.color = ambient_tint
+	_ambient_modulate.color = _resolve_village_ambient_color()
 	
 	var lights_layer: Node2D = get_node_or_null("VillageLights") as Node2D
 	if lights_layer == null:
@@ -893,6 +941,8 @@ func _setup_drakkar_voyage_system() -> void:
 	if _drakkar_node != null:
 		_drakkar_initial_pos = Vector2(roundf(_drakkar_node.position.x), roundf(_drakkar_node.position.y))
 	_pier_companion_npc = get_node_or_null("YSortWorld/NPCs/NpcBjorn") as NPC
+	if _pier_companion_npc == null and is_instance_valid(_crew_einar_npc):
+		_pier_companion_npc = _crew_einar_npc
 	
 	_sync_drakkar_departure_visuals()
 	if enable_voyage_test_hud:
@@ -921,11 +971,18 @@ func _ensure_pier_departure_trigger() -> void:
 
 func _sync_drakkar_departure_visuals() -> void:
 	var departed: bool = GameManager != null and GameManager.is_drakkar_departed
+	var prologue_blocking_pier: bool = false
+	if GameManager != null and GameManager.prologue_state != null:
+		var st: PrologueQuestStateClass.Stage = GameManager.prologue_state.stage
+		prologue_blocking_pier = (
+			st != PrologueQuestStateClass.Stage.READY_TO_DEPART
+			and st != PrologueQuestStateClass.Stage.COMPLETED
+		)
 	if is_instance_valid(_drakkar_node):
 		_drakkar_node.visible = not departed
 	if is_instance_valid(_pier_companion_npc):
 		DrakkarCutsceneClass.set_companion_npc_present(_pier_companion_npc, not departed)
-	if departed:
+	if departed or prologue_blocking_pier:
 		if is_instance_valid(_pier_departure_trigger):
 			_pier_departure_trigger.queue_free()
 			_pier_departure_trigger = null
@@ -933,11 +990,14 @@ func _sync_drakkar_departure_visuals() -> void:
 		_ensure_pier_departure_trigger()
 
 func _on_pier_departure_interacted(_p: Player, _obj_id: String) -> void:
-	if _active_cutscene != null:
+	if _active_cutscene != null or _is_prologue_overlay_active:
 		return
 	if GameManager != null and GameManager.is_drakkar_departed:
 		return
 	if Time.get_ticks_msec() < _scene_enter_grace_until_msec:
+		return
+	if GameManager != null and GameManager.prologue_state != null and GameManager.prologue_state.stage == PrologueQuestStateClass.Stage.READY_TO_DEPART:
+		_start_prologue_final_voyage()
 		return
 	_open_departure_confirm_modal()
 
@@ -1099,6 +1159,18 @@ func _setup_voyage_test_hud() -> void:
 	)
 	_voyage_test_menu_box.add_child(btn_reset)
 	
+	var btn_reset_prologue: Button = Button.new()
+	btn_reset_prologue.text = "Сброс пролога"
+	btn_reset_prologue.custom_minimum_size = Vector2(94.0, 20.0)
+	btn_reset_prologue.focus_mode = Control.FOCUS_NONE
+	btn_reset_prologue.add_theme_font_size_override("font_size", 8)
+	InventoryVisualFactory.style_iron_button(btn_reset_prologue, false)
+	btn_reset_prologue.pressed.connect(func() -> void:
+		if GameManager != null:
+			GameManager.reset_prologue_for_replay()
+	)
+	_voyage_test_menu_box.add_child(btn_reset_prologue)
+	
 	if is_instance_valid(_inventory_overlay):
 		if _inventory_overlay.has_signal("inventory_opened") and not _inventory_overlay.inventory_opened.is_connected(_on_inventory_overlay_opened):
 			_inventory_overlay.inventory_opened.connect(_on_inventory_overlay_opened)
@@ -1108,7 +1180,382 @@ func _setup_voyage_test_hud() -> void:
 func _on_inventory_overlay_opened() -> void:
 	if is_instance_valid(_voyage_test_hud_layer):
 		_voyage_test_hud_layer.visible = false
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(true)
 
 func _on_inventory_overlay_closed() -> void:
-	if is_instance_valid(_voyage_test_hud_layer) and _active_cutscene == null:
+	if is_instance_valid(_voyage_test_hud_layer) and _active_cutscene == null and not _is_prologue_overlay_active:
 		_voyage_test_hud_layer.visible = enable_voyage_test_hud
+	if is_instance_valid(_prologue_hud) and _active_cutscene == null and not _is_prologue_overlay_active:
+		_prologue_hud.set_hud_hidden(false)
+
+# =========================================================================
+# КВЕСТОВАЯ ЦЕПОЧКА ПРОЛОГА В ДЕРЕВНЕ СИГТУНА (П.2, П.3, П.5, П.6)
+# =========================================================================
+
+func _setup_prologue_hud() -> void:
+	_prologue_hud = PrologueObjectiveHudClass.new()
+	_prologue_hud.name = "PrologueObjectiveHud"
+	add_child(_prologue_hud)
+
+func _resolve_village_ambient_color() -> Color:
+	if GameManager == null or GameManager.prologue_state == null:
+		return ambient_tint
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if not pstate.is_prologue_active():
+		return ambient_tint
+	if pstate.is_evening_or_night():
+		return Color(0.38, 0.44, 0.60, 1.0)
+	if pstate.is_dawn():
+		return Color(0.92, 0.82, 0.74, 1.0)
+	return Color(0.84, 0.88, 0.96, 1.0)
+
+func _apply_prologue_time_of_day_lighting() -> void:
+	if is_instance_valid(_ambient_modulate):
+		_ambient_modulate.color = _resolve_village_ambient_color()
+
+func _setup_prologue_village_npcs(npcs_container: Node2D) -> void:
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	
+	# 1. Дядя Ингвар у костра рядом с домом
+	_ingvar_npc = _spawn_village_npc(
+		npcs_container,
+		"NpcIngvar",
+		"prologue_ingvar",
+		"Дядя Ингвар",
+		"halfdan",
+		Vector2(676.0, 488.0),
+		false,
+		[
+			"А, Рагнар! Доброе утро. Чуешь, какой ветер тянет с моря? Не иначе как к вечеру буран накроет.",
+			"На трактах снова неспокойно — лесные разбойники сбились в шайки. Задержится наш обоз, как пить дать.",
+			"Не зевай, ступай на восток в порт к брату Эйнуру — у него с рассвета куча плотницких заказов, да и модель ярлу дорезать надо."
+		],
+		[
+			"Иди в порт к брату Эйнуру. К вечеру закончите работу, а я пока пригляжу за воротами."
+		]
+	)
+	if not _ingvar_npc.interaction_finished.is_connected(_on_ingvar_dialogue_finished):
+		_ingvar_npc.interaction_finished.connect(_on_ingvar_dialogue_finished)
+	
+	# 2. Необязательные NPC рынка: Торговец с тележкой и Лавочник Олаф
+	var market_cart_lines: Array[String] = []
+	if pstate.stage == PrologueQuestStateClass.Stage.READY_TO_DEPART:
+		market_cart_lines = [
+			"Слышал, обоз вернулся к рассвету! Теперь и пилы, и точильные камни снова в достатке."
+		]
+	else:
+		market_cart_lines = [
+			"Пусто пока на тележке, парень. Ни хорошей пилы, ни точильного камня — обоз задерживается где-то на западном тракте.",
+			"Говорят, клановые распри развязали руки разбойникам. Как Эйнур без нового камня справляется — ума не приложу!"
+		]
+	_cart_merchant_npc = _spawn_village_npc(
+		npcs_container,
+		"NpcCartMerchant",
+		"prologue_cart_merchant",
+		"Торговец с тележкой",
+		"einar",
+		Vector2(1188.0, 664.0),
+		false,
+		market_cart_lines,
+		market_cart_lines
+	)
+	if not _cart_merchant_npc.interaction_finished.is_connected(_on_cart_merchant_finished):
+		_cart_merchant_npc.interaction_finished.connect(_on_cart_merchant_finished)
+	
+	var olaf_lines: Array[String] = []
+	if pstate.stage == PrologueQuestStateClass.Stage.READY_TO_DEPART:
+		olaf_lines = [
+			"Наконец-то лес очистили и обоз прошёл! Удачи в плавании, Рагнар!"
+		]
+	else:
+		olaf_lines = [
+			"Олаф: «Товар на прилавке почти весь вышел. Пока обоз из-за бандитов стоит в лесу, ни гвоздей, ни точил не жди.»"
+		]
+	_olaf_npc = _spawn_village_npc(
+		npcs_container,
+		"NpcOlaf",
+		"prologue_olaf",
+		"Лавочник Олаф",
+		"bjorn",
+		Vector2(1346.0, 664.0),
+		true,
+		olaf_lines,
+		olaf_lines
+	)
+	if not _olaf_npc.interaction_finished.is_connected(_on_olaf_finished):
+		_olaf_npc.interaction_finished.connect(_on_olaf_finished)
+	
+	# 3. Брат Эйнур у входа в портовую мастерскую (пока заказы не завершены)
+	if pstate.stage < PrologueQuestStateClass.Stage.REPORT_TO_JARL:
+		var einur_lines: Array[String] = []
+		if pstate.stage < PrologueQuestStateClass.Stage.WORK_AT_EINUR:
+			einur_lines = [
+				"Рагнар! Прежде чем браться за топор и стамеску, загляни к дяде Ингвару у костра — он звал тебя."
+			]
+		else:
+			einur_lines = [
+				"Вовремя ты, братишка! Сначала уберём верстак, потом добьём три заказа, а под конец — «Великий Змей» для самого ярла.",
+				"Становись к доске!"
+			]
+		_einur_npc = _spawn_village_npc(
+			npcs_container,
+			"NpcEinur",
+			"prologue_einur",
+			"Брат Эйнур",
+			"einar",
+			Vector2(1018.0, 774.0),
+			true,
+			einur_lines,
+			einur_lines
+		)
+		if not _einur_npc.interaction_finished.is_connected(_on_einur_dialogue_finished):
+			_einur_npc.interaction_finished.connect(_on_einur_dialogue_finished)
+	
+	# 4. Купец Ульман у западного края деревни (после аудиенции у ярла)
+	if (
+		pstate.stage == PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN
+		or pstate.stage == PrologueQuestStateClass.Stage.NIGHT_FOREST_AMBUSH
+	):
+		var ulman_lines: Array[String] = []
+		if pstate.stage == PrologueQuestStateClass.Stage.PICKUP_WEAPONS_AND_MEET_ULMAN:
+			ulman_lines = [
+				"Рагнар, без оружия на ночную тропу нельзя! Забери дома отцовское копьё и круглый щит — я подожду здесь."
+			]
+		else:
+			ulman_lines = [
+				"Копьё и щит при тебе — вот это дело! Я выследил троих грабителей на опушке чуть западнее частокола.",
+				"Идём тихо, держась за кустами."
+			]
+		_ulman_west_npc = _spawn_village_npc(
+			npcs_container,
+			"NpcUlmanWest",
+			"prologue_ulman_west",
+			"Купец Ульман",
+			"ingrid",
+			Vector2(196.0, 470.0),
+			false,
+			ulman_lines,
+			ulman_lines
+		)
+		if not _ulman_west_npc.interaction_finished.is_connected(_on_ulman_west_finished):
+			_ulman_west_npc.interaction_finished.connect(_on_ulman_west_finished)
+	
+	# 5. Экипаж драккара на рассвете (Яр, Эйнар, Торвальд)
+	if pstate.stage == PrologueQuestStateClass.Stage.READY_TO_DEPART:
+		_crew_jar_npc = _spawn_village_npc(
+			npcs_container,
+			"NpcCrewJar",
+			"prologue_crew_jar",
+			"Яр",
+			"halfdan",
+			Vector2(936.0, 816.0),
+			false,
+			["Обоз с лесом благополучно дошёл до верфи. Пора поднимать парус, Рагнар!"],
+			["Подходи к краю пирса, как будешь готов к отплытию."]
+		)
+		_crew_einar_npc = _spawn_village_npc(
+			npcs_container,
+			"NpcCrewEinar",
+			"prologue_crew_einar",
+			"Эйнар",
+			"einar",
+			Vector2(980.0, 822.0),
+			false,
+			["После ночной вылазки ты заслужил место на носу драккара! Все ждут только тебя."],
+			["Канаты готовы — шаг к краю пирса, и отходим."]
+		)
+		_crew_thorvald_npc = _spawn_village_npc(
+			npcs_container,
+			"NpcCrewThorvald",
+			"prologue_crew_thorvald",
+			"Торвальд",
+			"bjorn",
+			Vector2(1024.0, 814.0),
+			true,
+			["Ветер ровный, вода чистая. Скоро оставим берега Сигтуны позади."],
+			["Ждём твоей команды у трапа драккара."]
+		)
+
+func _on_ingvar_dialogue_finished(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.stage == PrologueQuestStateClass.Stage.TALK_TO_INGVAR or pstate.stage == PrologueQuestStateClass.Stage.WAKE_UP_HOME:
+		pstate.talked_ingvar = true
+		pstate.set_stage(PrologueQuestStateClass.Stage.WORK_AT_EINUR)
+		if is_instance_valid(_einur_npc):
+			var ready_lines: Array[String] = [
+				"Вовремя ты, братишка! Сначала уберём верстак, потом добьём три заказа, а под конец — «Великий Змей» для самого ярла.",
+				"Становись к доске!"
+			]
+			_einur_npc.dialogue_lines = ready_lines
+			_einur_npc.repeat_dialogue_lines = ready_lines
+		if is_instance_valid(_prologue_hud):
+			_prologue_hud.show_toast("Дядя Ингвар направил вас в порт к Эйнуру")
+
+func _on_cart_merchant_finished(_p: Player, _id: String) -> void:
+	if GameManager != null and GameManager.prologue_state != null:
+		GameManager.prologue_state.talked_cart_merchant = true
+
+func _on_olaf_finished(_p: Player, _id: String) -> void:
+	if GameManager != null and GameManager.prologue_state != null:
+		GameManager.prologue_state.talked_olaf = true
+
+func _on_einur_dialogue_finished(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	var pstate: PrologueQuestStateClass = GameManager.prologue_state
+	if pstate.stage != PrologueQuestStateClass.Stage.WORK_AT_EINUR or pstate.carpentry_done:
+		return
+	_start_einur_carpentry_minigame()
+
+func _start_einur_carpentry_minigame() -> void:
+	if _is_prologue_overlay_active or not is_inside_tree():
+		return
+	_is_prologue_overlay_active = true
+	if is_instance_valid(player):
+		player.is_locked = true
+	_set_world_overlays_hidden(true)
+	
+	var carpentry: CarpentryQTEOverlayClass = CarpentryQTEOverlayClass.new()
+	carpentry.name = "CarpentryQTEOverlay"
+	add_child(carpentry)
+	await carpentry.carpentry_completed
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	
+	_is_prologue_overlay_active = false
+	if GameManager != null and GameManager.prologue_state != null:
+		GameManager.ensure_inventory_initialized()
+		if GameManager.inventory != null:
+			GameManager.inventory.add_item(PrologueQuestStateClass.create_great_serpent_model_item(), 1)
+		GameManager.prologue_state.carpentry_done = true
+		GameManager.prologue_state.set_stage(PrologueQuestStateClass.Stage.REPORT_TO_JARL)
+	
+	_apply_prologue_time_of_day_lighting()
+	if is_instance_valid(_einur_npc):
+		DrakkarCutsceneClass.set_companion_npc_present(_einur_npc, false)
+	_set_world_overlays_hidden(false)
+	if is_instance_valid(player):
+		player.is_locked = false
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.show_toast("Получено: Модель драккара «Великий Змей»")
+
+func _on_ulman_west_finished(_p: Player, _id: String) -> void:
+	if GameManager == null or GameManager.prologue_state == null:
+		return
+	if GameManager.prologue_state.stage != PrologueQuestStateClass.Stage.NIGHT_FOREST_AMBUSH:
+		return
+	_start_night_ambush_sequence()
+
+func _start_night_ambush_sequence() -> void:
+	if _is_prologue_overlay_active or not is_inside_tree():
+		return
+	_is_prologue_overlay_active = true
+	if is_instance_valid(player):
+		player.is_locked = true
+	_set_world_overlays_hidden(true)
+	
+	var ambush: PrologueAmbushControllerClass = PrologueAmbushControllerClass.new()
+	ambush.name = "PrologueAmbushController"
+	add_child(ambush)
+	await ambush.ambush_sequence_finished
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	
+	_is_prologue_overlay_active = false
+	if GameManager != null:
+		var return_pos: Vector2 = player.global_position if is_instance_valid(player) else Vector2(210.0, 470.0)
+		GameManager.start_custom_battle(
+			PrologueQuestStateClass.create_prologue_ambush_enemies(),
+			GameManager.build_prologue_ambush_party(),
+			GameManager.village_scene_path,
+			return_pos,
+			PrologueQuestStateClass.AMBUSH_ENCOUNTER_ID,
+			GameManager.DEFAULT_BATTLE_SCENE_PATH,
+			"winter_forest"
+		)
+
+func _start_prologue_final_voyage() -> void:
+	if _active_cutscene != null or _drakkar_node == null or not is_inside_tree():
+		return
+	_close_departure_confirm_modal(false)
+	_is_prologue_overlay_active = true
+	_set_world_overlays_hidden(true)
+	
+	_drakkar_node.position = _drakkar_initial_pos
+	_drakkar_node.visible = true
+	
+	_active_cutscene = DrakkarCutsceneClass.new()
+	_active_cutscene.name = "DrakkarVoyageCutscene"
+	add_child(_active_cutscene)
+	
+	var intro_copy: Array[String] = []
+	intro_copy.assign(PROLOGUE_FINAL_INTRO_LINES)
+	var storm_copy: Array[String] = []
+	storm_copy.assign(PROLOGUE_FINAL_STORM_LINES)
+	
+	if is_instance_valid(_crew_jar_npc):
+		DrakkarCutsceneClass.set_companion_npc_present(_crew_jar_npc, false)
+	if is_instance_valid(_crew_thorvald_npc):
+		DrakkarCutsceneClass.set_companion_npc_present(_crew_thorvald_npc, false)
+	var companion_for_cutscene: Node2D = _crew_einar_npc if is_instance_valid(_crew_einar_npc) else _pier_companion_npc
+	
+	await _active_cutscene.play(
+		self,
+		player,
+		_drakkar_node,
+		DrakkarCutsceneClass.VoyageMode.VOYAGE_AND_SHIPWRECK,
+		intro_copy,
+		storm_copy,
+		"",
+		companion_for_cutscene
+	)
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	
+	_active_cutscene = null
+	if is_instance_valid(player):
+		player.is_locked = true
+	if GameManager != null and GameManager.prologue_state != null:
+		GameManager.prologue_state.set_stage(PrologueQuestStateClass.Stage.COMPLETED)
+	
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(true)
+		_prologue_hud.show_prologue_complete_screen(
+			Callable(self, "_on_prologue_continue_free_roam"),
+			Callable(self, "_on_prologue_replay_requested")
+		)
+	else:
+		_on_prologue_continue_free_roam()
+
+func _on_prologue_continue_free_roam() -> void:
+	_is_prologue_overlay_active = false
+	_apply_prologue_time_of_day_lighting()
+	_setup_temp_test_battle_zone()
+	var npcs_container: Node2D = get_node_or_null("YSortWorld/NPCs") as Node2D
+	if npcs_container != null:
+		for child: Node in npcs_container.get_children():
+			child.queue_free()
+		_spawn_free_roam_village_npcs(npcs_container)
+		_pier_companion_npc = npcs_container.get_node_or_null("NpcBjorn") as NPC
+	_sync_drakkar_departure_visuals()
+	_set_world_overlays_hidden(false)
+	if is_instance_valid(player):
+		player.is_locked = false
+
+func _on_prologue_replay_requested() -> void:
+	_is_prologue_overlay_active = false
+	if GameManager != null:
+		GameManager.reset_prologue_for_replay()
+
+func _set_world_overlays_hidden(should_hide: bool) -> void:
+	if is_instance_valid(_prologue_hud):
+		_prologue_hud.set_hud_hidden(should_hide)
+	if is_instance_valid(_voyage_test_hud_layer):
+		_voyage_test_hud_layer.visible = false if should_hide else enable_voyage_test_hud
+	if is_instance_valid(_inventory_overlay):
+		if should_hide and _inventory_overlay.has_method("close_menu"):
+			_inventory_overlay.call("close_menu")
+		_inventory_overlay.visible = not should_hide

@@ -103,6 +103,15 @@ func trigger_interaction(player: Player) -> void:
 	else:
 		interaction_finished.emit(player, object_id)
 
+## Включает или отключает взаимодействие и сразу скрывает подсказку при отключении
+func set_interaction_enabled(enabled: bool) -> void:
+	show_prompt_hint = enabled
+	set_deferred("monitoring", enabled)
+	set_deferred("monitorable", enabled)
+	if not enabled:
+		_player_in_range = null
+		_set_prompt_visible(false)
+
 func _ensure_collision_shape() -> void:
 	for child: Node in get_children():
 		if child is CollisionShape2D:
